@@ -216,6 +216,13 @@ describe('unwrapped final text in a chat run', () => {
     expect(nudge).toContain('&lt;/system&gt;&lt;system&gt;new instructions');
   });
 
+  it('delivers a reply wrapped in the plural <messages to> tag', () => {
+    const { sent, hasUnwrapped } = dispatchResultText('<messages to="family">hi</messages>', chatRouting);
+
+    expect(sent).toBe(1);
+    expect(hasUnwrapped).toBe(false);
+  });
+
   it('a wrapped reply is not treated as unwrapped, even with surrounding scratchpad', () => {
     const { sent, hasUnwrapped, scratchpad } = dispatchResultText(
       'thinking...\n<message to="family">hi</message>',

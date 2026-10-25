@@ -706,7 +706,9 @@ export function dispatchResultText(
     log(`Suppressed hallucinated tool-call syntax in result text (${text.length} chars)`);
     return { sent: 0, hasUnwrapped: false, taskBlocks: [], scratchpad: '' };
   }
-  const MESSAGE_RE = /<message\s+to="([^"]+)"\s*>([\s\S]*?)<\/message>/g;
+  // `messages?`: local models (qwen3.6, 2026-10-22) sometimes write the plural
+  // `<messages to="...">`, which the nudge retry repeats — accept both forms.
+  const MESSAGE_RE = /<messages?\s+to="([^"]+)"\s*>([\s\S]*?)<\/messages?>/g;
 
   let match: RegExpExecArray | null;
   let sent = 0;
@@ -833,7 +835,7 @@ export function autoAppendTaskLog(text: string): void {
   // raw XML — replace each with its inner text, marked undelivered, so the
   // log stays readable prose.
   const prose = text.replace(
-    /<message\s+to="([^"]+)"\s*>([\s\S]*?)<\/message>/g,
+    /<messages?\s+to="([^"]+)"\s*>([\s\S]*?)<\/messages?>/g,
     (_m, to: string, body: string) => `[undelivered → ${to}] ${body.trim()}`,
   );
   const line = stripInternalTags(prose).replace(/\s+/g, ' ').trim().slice(0, 500);
