@@ -14,6 +14,7 @@ import {
   autoAppendTaskLog,
   buildTaskBlockNudge,
   buildUnwrappedNudge,
+  deliverUnwrappedFallback,
   dispatchResultText,
   shouldNudgeTaskBlocks,
 } from './poll-loop.js';
@@ -221,6 +222,16 @@ describe('unwrapped final text in a chat run', () => {
 
     expect(sent).toBe(1);
     expect(hasUnwrapped).toBe(false);
+  });
+
+  it('fallback delivers a still-unwrapped reply to the originating chat', () => {
+    deliverUnwrappedFallback('the reply', chatRouting);
+
+    const rows = getUndeliveredMessages();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind).toBe('chat');
+    expect(rows[0].platform_id).toBe(chatRouting.platformId);
+    expect(JSON.parse(rows[0].content).text).toBe('the reply');
   });
 
   it('a wrapped reply is not treated as unwrapped, even with surrounding scratchpad', () => {

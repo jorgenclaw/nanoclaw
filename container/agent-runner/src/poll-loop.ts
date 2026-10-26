@@ -553,6 +553,11 @@ export async function processQuery(
               continuation: queryContinuation ?? initialContinuation,
               status: hasUnwrapped || willRetryTaskBlocks ? 'undelivered' : 'completed',
             });
+            if (hasUnwrapped && !willRetryWrapping) {
+              // The one re-wrap retry this turn is already spent and the reply
+              // is still unwrapped — deliver it rather than drop it silently.
+              deliverUnwrappedFallback(scratchpad, routing);
+            }
             if (willRetryWrapping) {
               unwrappedNudged = true;
               retryQueued = true;
@@ -764,6 +769,25 @@ export function dispatchResultText(
     log(`WARNING: agent output had no <message to="..."> blocks — nothing was sent`);
   }
   return { sent, hasUnwrapped, taskBlocks, scratchpad };
+}
+
+/**
+ * Last resort for a chat reply that is still unwrapped after its re-wrap
+ * retry: send it to the chat the batch came from. Local models (qwen3.6 on
+ * OpenCode, Oct 2026) repeatedly answered without any <message to> wrapper,
+ * retry included, and every such reply vanished.
+ */
+export function deliverUnwrappedFallback(text: string, routing: RoutingContext): void {
+  log('Unwrapped reply after re-wrap retry — delivering to the originating chat');
+  writeMessageOut({
+    id: generateId(),
+    in_reply_to: routing.inReplyTo,
+    kind: 'chat',
+    platform_id: routing.platformId,
+    channel_type: routing.channelType,
+    thread_id: routing.threadId,
+    content: JSON.stringify({ text }),
+  });
 }
 
 /**
