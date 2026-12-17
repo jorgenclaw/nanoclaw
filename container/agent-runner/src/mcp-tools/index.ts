@@ -20,6 +20,7 @@ import './x-integration.js';
 import './github-write.js';
 import './lightning-pay.js';
 import './nostr-post.js';
+import './run-on-host.js';
 import { startMcpServer } from './server.js';
 
 function log(msg: string): void {
