@@ -10,6 +10,17 @@ import { log } from '../log.js';
 import type { ChannelAdapter, ChannelRegistration, ChannelSetup, InboundMessage, OutboundMessage } from './adapter.js';
 import { ChannelDisconnectedError } from './adapter.js';
 import { registerChannelAdapter } from './channel-registry.js';
+import type { CardAnswerDeps, SignalPollVote } from './signal-cards.js';
+import {
+  buildCardText,
+  extractPollVote,
+  handlePollVote,
+  normalizeCardPayload,
+  pollCreateRequest,
+  recordPollCard,
+  recordTextCard,
+  tryTypedAnswer,
+} from './signal-cards.js';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -65,6 +76,7 @@ interface SignalEnvelope {
       authorName?: string;
       text?: string;
     };
+    pollVote?: SignalPollVote;
   };
   syncMessage?: {
     sentMessage?: {
@@ -97,6 +109,9 @@ function chunkText(text: string, limit: number): string[] {
   }
   return chunks;
 }
+
+/** Signal's server rejects single messages above ~4 KB; chunk long text. */
+const MAX_CHUNK = 4000;
 
 interface SignalTextStyle {
   style: 'BOLD' | 'ITALIC' | 'STRIKETHROUGH' | 'MONOSPACE' | 'SPOILER';
@@ -226,6 +241,31 @@ function createSignalAdapter(): ChannelAdapter | null {
     sendRpc(method, params).catch((err) => log.warn('RPC fire-and-forget error', { method, err }));
   }
 
+  // Card answer plumbing. platformId shapes: DMs are raw uuid/phone numbers;
+  // groups are `group.<id>` (the prefix is stripped for signal-cli's groupId).
+  function recipientParams(platformId: string): Record<string, unknown> {
+    if (platformId.startsWith('group.')) return { groupId: platformId.slice('group.'.length) };
+    return { recipient: [platformId] };
+  }
+
+  const cardDeps: CardAnswerDeps = {
+    onAction(questionId, selectedOption, userId) {
+      config.onAction(questionId, selectedOption, userId);
+    },
+    sendText(platformId, text) {
+      sendRpc('send', { account: SIGNAL_PHONE_NUMBER, message: text, ...recipientParams(platformId) }).catch((err) =>
+        log.warn('Signal: could not send card answer confirmation', { platformId, err }),
+      );
+    },
+    terminatePoll(pollTimestamp, platformId) {
+      sendRpc('sendPollTerminate', {
+        account: SIGNAL_PHONE_NUMBER,
+        pollTimestamp,
+        ...recipientParams(platformId),
+      }).catch((err) => log.warn('Signal: could not terminate poll', { platformId, pollTimestamp, err }));
+    },
+  };
+
   function scheduleReconnect(): void {
     if (reconnectTimer) return;
     reconnectAttempts++;
@@ -294,6 +334,18 @@ function createSignalAdapter(): ChannelAdapter | null {
     const dataMsg = envelope.dataMessage;
     if (!dataMsg) return;
 
+    // Poll votes carry no text, so they would die at the textless-message
+    // return below. Handle them here and never route them to the agent —
+    // unknown polls are ignored silently inside handlePollVote.
+    if (dataMsg.pollVote) {
+      handlePollVote({
+        vote: extractPollVote(dataMsg.pollVote),
+        userId: `signal:${envelope.sourceUuid || envelope.source || envelope.sourceNumber || ''}`,
+        deps: cardDeps,
+      });
+      return;
+    }
+
     const audioAttachment = dataMsg.attachments?.find((a) => a.contentType?.startsWith('audio/') && a.id);
     const imageAttachments = dataMsg.attachments?.filter((a) => a.contentType?.startsWith('image/') && a.id) ?? [];
     if (!dataMsg.message && !audioAttachment && imageAttachments.length === 0) return;
@@ -344,6 +396,14 @@ function createSignalAdapter(): ChannelAdapter | null {
     }
 
     const chatName = isGroup ? groupName : senderName || undefined;
+
+    // Typed-answer fallback: if a card is still pending in this chat, a short
+    // reply matching an option answers it through the same dispatch a poll
+    // vote takes. A non-match is ordinary chat and falls through to routing.
+    if (tryTypedAnswer({ platformId, text: textContent, userId: `signal:${senderId}`, deps: cardDeps })) {
+      return;
+    }
+
     config.onMetadata(platformId, chatName, isGroup);
 
     const quote = dataMsg.quote;
@@ -535,6 +595,65 @@ function createSignalAdapter(): ChannelAdapter | null {
         return undefined;
       }
 
+      // Approval cards (ask_question): Signal has no button cards, so the card
+      // is delivered as a plain-text message (no textStyle markup) followed by
+      // a native poll when the option count allows. Poll failure degrades to
+      // the text card — never throws. The card path sends text only (no
+      // attachments); the poll goes to the same chat as the text.
+      const card = normalizeCardPayload(content);
+      if (card) {
+        const cardText = buildCardText(card);
+        const chunks = cardText.length > MAX_CHUNK ? chunkText(cardText, MAX_CHUNK) : [cardText];
+        let lastTextTs: number | undefined;
+        for (const chunk of chunks) {
+          const params: Record<string, unknown> = {
+            account: SIGNAL_PHONE_NUMBER,
+            message: chunk,
+            ...recipientParams(platformId),
+          };
+          const result = (await sendRpc('send', params)) as { timestamp?: number } | undefined;
+          if (result?.timestamp) lastTextTs = result.timestamp;
+        }
+        log.info('Signal card text sent', { platformId, questionId: card.questionId, chunks: chunks.length });
+
+        const req = pollCreateRequest(card, platformId);
+        if (req) {
+          try {
+            const res = (await sendRpc('sendPollCreate', { ...req, account: SIGNAL_PHONE_NUMBER })) as
+              | { timestamp?: number }
+              | undefined;
+            if (res?.timestamp) {
+              recordPollCard(String(res.timestamp), platformId, card.questionId);
+              log.info('Signal poll created', { platformId, questionId: card.questionId, timestamp: res.timestamp });
+              return String(res.timestamp);
+            }
+            log.warn('sendPollCreate returned no timestamp — card is text-only', {
+              platformId,
+              questionId: card.questionId,
+            });
+            // eslint-disable-next-line no-catch-all/no-catch-all -- a poll failure must degrade to the text card, never throw into delivery
+          } catch (err) {
+            log.warn('sendPollCreate failed — card delivered as text only', {
+              platformId,
+              questionId: card.questionId,
+              err,
+            });
+          }
+        } else {
+          log.warn('Poll not sendable (need 2–10 non-empty option labels) — text-only card', {
+            platformId,
+            questionId: card.questionId,
+            optionCount: card.options.length,
+          });
+        }
+        // No native poll was recorded (not sendable, failed, or no timestamp):
+        // the card lives on as plain text. Record it so a typed reply can still
+        // answer it — keyed by the last text chunk's timestamp (wall-clock if
+        // the platform returned none), which keeps delivery retries idempotent.
+        recordTextCard(String(lastTextTs ?? Date.now()), platformId, card.questionId);
+        return lastTextTs ? String(lastTextTs) : undefined;
+      }
+
       // Extract text
       let text: string | undefined;
       if (typeof content === 'string') {
@@ -561,7 +680,6 @@ function createSignalAdapter(): ChannelAdapter | null {
       // Signal rejects single messages above ~4 KB. Chunk on newline
       // boundaries so multi-paragraph replies arrive intact. Attachments
       // ride with the first chunk only; subsequent chunks are text-only.
-      const MAX_CHUNK = 4000;
       const textChunks = text && text.length > MAX_CHUNK ? chunkText(text, MAX_CHUNK) : text ? [text] : [''];
 
       let lastTimestamp: number | undefined;
