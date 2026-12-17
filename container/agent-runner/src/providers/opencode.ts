@@ -20,7 +20,7 @@ import { TurnResultTracker } from './opencode-turn-result.js';
  * `[Image: /workspace/attachments/<id>]` line in message text. Without this
  * conversion, opencode forwards the text marker verbatim to the model and
  * the model — even on a vision-capable provider — receives no image bytes
- * and falls back to "I can't see images." See docs/quad-inbox debugging
+ * and falls back to "I can't see images." See docs/quad-inbox (now agent-inbox) debugging
  * 2026-05-09 for the full forensic trail.
  *
  * Implementation: pure regex over the prompt text, read the referenced files
@@ -245,7 +245,7 @@ function buildOpenCodeConfig(options: ProviderOptions): Record<string, unknown> 
     '/workspace/agent/CLAUDE.local.md',
   ];
 
-  // QUAD_INBOX_WRITER.md is a plain top-level file, not a fragment or
+  // AGENT_INBOX_WRITER.md (named QUAD_INBOX_WRITER.md before 2026-12-17) is a plain top-level file, not a fragment or
   // CLAUDE.local.md itself, so it's invisible to the instructions list above
   // unless a group happens to have one. Under Claude, the model reliably
   // follows CLAUDE.local.md's "read that file before filing a task"
@@ -255,9 +255,12 @@ function buildOpenCodeConfig(options: ProviderOptions): Record<string, unknown> 
   // written at all. Load it directly, same as CLAUDE.local.md, whenever the
   // group actually has one — this is a no-op for groups (e.g. non-Jorgenclaw
   // agent groups) that don't ship this file.
-  if (fs.existsSync('/workspace/agent/QUAD_INBOX_WRITER.md')) {
-    instructions.push('/workspace/agent/QUAD_INBOX_WRITER.md');
-  }
+  // Exactly one copy is loaded: the old name is kept only as a fallback for a
+  // group that hasn't renamed its file yet.
+  const inboxWriter = ['/workspace/agent/AGENT_INBOX_WRITER.md', '/workspace/agent/QUAD_INBOX_WRITER.md'].find((f) =>
+    fs.existsSync(f),
+  );
+  if (inboxWriter) instructions.push(inboxWriter);
 
   return {
     ...(model ? { model } : {}),

@@ -1,18 +1,18 @@
 ---
-name: quad-inbox
-description: Read and execute instructions left by the container agent in the quad-inbox directory. Use when the agent says it left instructions for Quad.
+name: agent-inbox
+description: Read and execute task files the container agent (Jorgenclaw) left in the agent inbox (groups/main/agent-inbox/). Use when the agent says it left instructions for the host agent — whoever is at the host: the OpenCode agent or Quad (Claude Code).
 user_invocable: true
 ---
 
-# Quad Inbox
+# Agent Inbox
 
-Read and execute pending task files from the container agent.
+Read and execute pending task files from the container agent. Any host agent can run this: the OpenCode agent on the EVO (qwen4) or Quad (Claude Code). (Renamed from `quad-inbox` on 2026-12-17; the old folder name `quad-inbox` is a link to `agent-inbox`.)
 
 ## Steps
 
 ### 1. Scan for tasks
 
-List all `.md` files in `groups/main/quad-inbox/`. Exclude `responses/` (outbound reports) and `deferred/` (parked tasks). If empty, tell the user "No pending instructions" and stop.
+List all `.md` files in `groups/main/agent-inbox/`. Exclude `responses/` (outbound reports) and `deferred/` (parked tasks). If empty, tell the user "No pending instructions" and stop.
 
 ### 2. Triage
 
@@ -36,14 +36,14 @@ For each task, before making any changes:
 2. Identify all files that will be modified
 3. Read the current state of those files
 4. If the requested change is already present in the source, skip the edit and note "already applied" — but still run verification (step 5)
-5. If anything looks wrong — bad file paths, logic that won't work, changes that could break something — write a brief note back to the quad-inbox explaining the issue instead of proceeding. Do NOT attempt changes you're unsure about.
+5. If anything looks wrong — bad file paths, logic that won't work, changes that could break something — write a brief note back to the agent inbox explaining the issue instead of proceeding. Do NOT attempt changes you're unsure about.
 
 ### 4. Execute
 
 Apply the changes described in the task file. Follow the task's instructions faithfully.
 
 **Build rules:**
-- Run `npm run build` after any TypeScript/JavaScript file changes. If the build fails, fix the error before proceeding. Do not delete the task file until the build passes.
+- Run `pnpm run build` (with Node 22: `export PATH="$HOME/.nvm/versions/node/v22.22.0/bin:$PATH"`) after any TypeScript/JavaScript file changes. If the build fails, fix the error before proceeding. Do not delete the task file until the build passes.
 - Restart NanoClaw (`systemctl --user restart nanoclaw`) if any `src/` files or service configs were changed.
 
 ### 5. Verify
@@ -60,32 +60,32 @@ Delete the task file only after verification passes. Report what was done for ea
 
 ### 7. Result reporting
 
-If a task's outcome needs to be communicated back to the container agent, write a response file to `quad-inbox/responses/` with a descriptive name like `report-<topic>.md`. Tell the user a report was left for the agent.
+If a task's outcome needs to be communicated back to the container agent, write a response file to `agent-inbox/responses/` with a descriptive name like `report-<topic>.md`. Tell the user a report was left for the agent.
 
 Put a status line right under the title: `**Status:** Done`, or `**Status:** Blocked | Deferred | Open — <what it is waiting on>`. Step 8 uses it.
 
 ### 8. Sweep old reports
 
-Reports are the agent's read-only mailbox and nothing else removes them, so this step does. Run it at the end of every `/quad-inbox` run:
+Reports are the agent's read-only mailbox and nothing else removes them, so this step does. Run it at the end of every `/agent-inbox` run:
 
-1. List reports (`.md` files directly in `quad-inbox/responses/`, not `archive/`) last modified 14+ days ago. Editing a report restarts its clock, so one flipped to `Done` gets a fresh 14 days:
+1. List reports (`.md` files directly in `agent-inbox/responses/`, not `archive/`) last modified 14+ days ago. Editing a report restarts its clock, so one flipped to `Done` gets a fresh 14 days:
    ```bash
-   find groups/main/quad-inbox/responses -maxdepth 1 -name '*.md' -mmin +20160
+   find groups/main/agent-inbox/responses -maxdepth 1 -name '*.md' -mmin +20160
    ```
 2. Skip any report whose `**Status:**` line starts with Blocked, Deferred, or Open — that work is still pending. A report with no Status line counts as done. If unsure, leave it and ask.
-3. `mkdir -p quad-inbox/responses/archive` and `mv` the rest into it. Never delete a report.
+3. `mkdir -p agent-inbox/responses/archive` and `mv` the rest into it. Never delete a report.
 4. Tell the user which reports were archived. When a Blocked/Deferred/Open report's work resolves, change its Status to `Done` so it ages out on a later sweep.
 
 `responses/archive/` is history. Nobody acts on what is in it.
 
 ## Deferred tasks
 
-Tasks can be moved to `quad-inbox/deferred/` when they are:
+Tasks can be moved to `agent-inbox/deferred/` when they are:
 - Blocked on an external dependency (e.g., waiting for an API key)
 - Explicitly deferred by the user ("not now", "do this later")
 - Not actionable in the current session (e.g., requires hardware not available)
 
-The `deferred/` subdirectory is invisible to the scan step — glob doesn't recurse into it. This keeps the active inbox clean without losing information. To review deferred tasks, use `/quad-inbox-status`.
+The `deferred/` subdirectory is invisible to the scan step — glob doesn't recurse into it. This keeps the active inbox clean without losing information. To review deferred tasks, use `/agent-inbox-status`.
 
 ## Error handling
 

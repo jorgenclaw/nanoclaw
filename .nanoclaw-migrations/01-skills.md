@@ -15,8 +15,8 @@ These don't exist on `upstream/skill/*` branches — they live only in Scott's l
 | Skill | Files | LOC | Active | Action |
 |---|---|---|---|---|
 | `x-integration` | 34 | 3,842 | YES | **Copy `.claude/skills/x-integration/` wholesale.** This is the v2 X integration with 24 Playwright-based tools. Includes lib/ (chrome-detect, config, extract, locators), scripts/ (24 action scripts), agent.ts, host.ts, SKILL.md. |
-| `quad-inbox` | 1 | 82 | YES | Copy `.claude/skills/quad-inbox/SKILL.md` |
-| `quad-inbox-status` | 1 | 41 | YES | Copy `.claude/skills/quad-inbox-status/SKILL.md` |
+| `agent-inbox` (was `quad-inbox`) | 1 | 82 | YES | Copy `.claude/skills/agent-inbox/SKILL.md` |
+| `agent-inbox-status` (was `quad-inbox-status`) | 1 | 41 | YES | Copy `.claude/skills/agent-inbox-status/SKILL.md` |
 | `test-pr` | 1 | 180 | YES | Copy `.claude/skills/test-pr/SKILL.md` |
 | `update` | 2 | 255 | YES | Copy `.claude/skills/update/` wholesale |
 
@@ -46,21 +46,21 @@ SOURCE=/home/jorgenclaw/NanoClaw
 mkdir -p "$WORKTREE/.claude/skills/"
 
 # Custom skills wholesale
-for skill in x-integration quad-inbox quad-inbox-status test-pr update; do
+for skill in x-integration agent-inbox agent-inbox-status test-pr update; do
   cp -r "$SOURCE/.claude/skills/$skill" "$WORKTREE/.claude/skills/"
 done
 
 # (Skip get-qodo-rules and qodo-pr-resolver — deprecated)
 
 # Verify
-ls "$WORKTREE/.claude/skills/" | grep -E "x-integration|quad-inbox|test-pr|update"
+ls "$WORKTREE/.claude/skills/" | grep -E "x-integration|agent-inbox|test-pr|update"
 ```
 
 ## Inter-skill / install-time dependencies
 
 - `x-integration` requires `pnpm` to spawn `tsx` for the Playwright scripts. Already in NanoClaw v2's standard tooling.
 - `x-integration/scripts/setup.ts` runs interactive Playwright auth — Scott will need to re-run this once post-migration to refresh the browser profile (data lives in `data/x-browser-profile/`, which is preserved by the migration's data-dir-protection rule).
-- `quad-inbox` and `quad-inbox-status` rely on `groups/main/quad-inbox/` directory existing. Already preserved.
+- `agent-inbox` and `agent-inbox-status` rely on the `groups/main/agent-inbox/` directory existing (renamed from `quad-inbox` 2026-12-17; `groups/main/quad-inbox` is a compatibility symlink). Already preserved.
 - `test-pr` uses `git worktree` — no special setup needed.
 - `update` is a wrapper around upstream-merge logic; verify the script paths after migration.
 
