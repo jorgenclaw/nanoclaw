@@ -371,3 +371,30 @@ export function getMostRecentPeerSourceSessionId(db: Database.Database, peerAgen
     .get(peerAgentGroupId) as { source_session_id: string | null } | undefined;
   return row?.source_session_id ?? null;
 }
+
+/**
+ * Count agent-to-agent messages this session has received in a row, newest
+ * first, back to the most recent non-agent inbound (a human/channel message,
+ * a scheduled task, a system note). That non-agent row "resets" the chain.
+ *
+ * Skipped (neither counted nor resetting): self-messages (an agent noting
+ * something into its own session) and trigger=0 context rows (ambient group
+ * chatter that didn't address the agent). Stops scanning at `cap` agent rows.
+ */
+export function countTrailingAgentInbound(db: Database.Database, selfAgentGroupId: string, cap: number): number {
+  const rows = db
+    .prepare(`SELECT channel_type, platform_id, trigger FROM messages_in ORDER BY seq DESC`)
+    .iterate() as IterableIterator<{ channel_type: string | null; platform_id: string | null; trigger: number }>;
+  let count = 0;
+  for (const row of rows) {
+    if (row.channel_type === 'agent') {
+      if (row.platform_id === selfAgentGroupId) continue;
+      count++;
+      if (count >= cap) break;
+      continue;
+    }
+    if (row.trigger === 0) continue;
+    break;
+  }
+  return count;
+}

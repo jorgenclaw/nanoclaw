@@ -387,33 +387,71 @@ describe('routeAgentMessage return-path', () => {
     expect(JSON.parse(s2Rows[0].content).text).toBe('self-note');
   });
 
-  it('BUG: no volume cap on a2a routing — unbounded ping-pong is allowed (#2063)', async () => {
-    // Two agents can exchange unlimited messages with no rate limit or loop
-    // detection. This test documents the gap — it should FAIL once #2063 lands.
-    const errors: string[] = [];
+  it('hop limit: ping-pong stops once a session has received A2A_MAX_HOPS agent messages in a row (#2063)', async () => {
+    const warn = vi.spyOn(log, 'warn');
     for (let i = 0; i < 20; i++) {
-      try {
-        await routeAgentMessage(
-          { id: `ping-${i}`, platform_id: B, content: JSON.stringify({ text: `ping ${i}` }), in_reply_to: null },
-          S1,
-        );
-        await routeAgentMessage(
-          { id: `pong-${i}`, platform_id: A, content: JSON.stringify({ text: `pong ${i}` }), in_reply_to: null },
-          SB,
-        );
-      } catch (e) {
-        errors.push((e as Error).message);
-        break;
-      }
+      await routeAgentMessage(
+        { id: `ping-${i}`, platform_id: B, content: JSON.stringify({ text: `ping ${i}` }), in_reply_to: null },
+        S1,
+      );
+      await routeAgentMessage(
+        { id: `pong-${i}`, platform_id: A, content: JSON.stringify({ text: `pong ${i}` }), in_reply_to: null },
+        SB,
+      );
     }
-    // BUG: all 40 messages go through — no cap, no throttle.
-    // Once loop prevention lands, this should throw or reject after a threshold.
-    const bRows = readInbound(B, SB.id);
-    const s1Rows = readInbound(A, S1.id);
-    const s2Rows = readInbound(A, S2.id);
-    expect(errors).toHaveLength(0);
-    expect(bRows).toHaveLength(20);
-    expect(s1Rows.length + s2Rows.length).toBe(20);
+    // B's replies are dropped once B has received 10 agent messages with no
+    // human input in between: pongs 0..8 go through, the rest are dropped
+    // (returned, not thrown — so delivery doesn't retry them).
+    const pongs = readInbound(A, S1.id).length + readInbound(A, S2.id).length;
+    expect(pongs).toBe(9);
+    expect(warn).toHaveBeenCalledWith(
+      'Agent message dropped: agent-to-agent hop limit reached',
+      expect.objectContaining({ from: B, to: A }),
+    );
+    warn.mockRestore();
+  });
+
+  it('hop limit: a human message resets the chain', async () => {
+    for (let i = 0; i < 10; i++) {
+      await routeAgentMessage(
+        { id: `ping-${i}`, platform_id: B, content: JSON.stringify({ text: `ping ${i}` }), in_reply_to: null },
+        S1,
+      );
+    }
+    await routeAgentMessage(
+      { id: 'pong-blocked', platform_id: A, content: JSON.stringify({ text: 'blocked' }), in_reply_to: null },
+      SB,
+    );
+    expect(readInbound(A, S1.id).length + readInbound(A, S2.id).length).toBe(0);
+
+    writeSessionMessage(B, SB.id, {
+      id: 'human-1',
+      kind: 'chat',
+      timestamp: now(),
+      platformId: 'matrix:!room',
+      channelType: 'matrix',
+      threadId: null,
+      content: JSON.stringify({ text: 'hey B, ask A something' }),
+    });
+    await routeAgentMessage(
+      { id: 'pong-ok', platform_id: A, content: JSON.stringify({ text: 'allowed' }), in_reply_to: null },
+      SB,
+    );
+    expect(readInbound(A, S1.id).length + readInbound(A, S2.id).length).toBe(1);
+  });
+
+  it('hop limit: self-messages are exempt', async () => {
+    for (let i = 0; i < 12; i++) {
+      await routeAgentMessage(
+        { id: `ping-${i}`, platform_id: B, content: JSON.stringify({ text: `ping ${i}` }), in_reply_to: null },
+        S1,
+      );
+    }
+    await routeAgentMessage(
+      { id: 'self-note', platform_id: B, content: JSON.stringify({ text: 'note' }), in_reply_to: null },
+      SB,
+    );
+    expect(readInbound(B, SB.id).some((r) => JSON.parse(r.content).text === 'note')).toBe(true);
   });
 
   it('file forwarding: copies bytes from source outbox to target inbox', async () => {

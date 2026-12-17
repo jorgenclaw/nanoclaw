@@ -24,7 +24,12 @@ import path from 'path';
 import { isSafeAttachmentName } from '../../attachment-safety.js';
 import { ensureContainedInboxDir, isPathInside } from '../../inbox-safety.js';
 import { getAgentGroup } from '../../db/agent-groups.js';
-import { getInboundSourceSessionId, getMostRecentPeerSourceSessionId } from '../../db/session-db.js';
+import { A2A_MAX_HOPS } from '../../config.js';
+import {
+  countTrailingAgentInbound,
+  getInboundSourceSessionId,
+  getMostRecentPeerSourceSessionId,
+} from '../../db/session-db.js';
 import { getSession } from '../../db/sessions.js';
 import { wakeContainer } from '../../container-runner.js';
 import { GuardDenyError, guard } from '../../guard/index.js';
@@ -258,6 +263,20 @@ export async function routeAgentMessage(
     throw new GuardDenyError(decision.reason);
   }
 
+  // Hop limit: drop (don't throw — a throw retries) once the source session
+  // has received A2A_MAX_HOPS agent messages in a row with no human/task input
+  // in between. Self-sends and human-approved replays are exempt.
+  if (targetAgentGroupId !== sourceAgentGroupId && !opts.grant && exceedsHopLimit(session)) {
+    log.warn('Agent message dropped: agent-to-agent hop limit reached', {
+      from: sourceAgentGroupId,
+      to: targetAgentGroupId,
+      sourceSession: session.id,
+      msgId: msg.id,
+      maxHops: A2A_MAX_HOPS,
+    });
+    return;
+  }
+
   // Gated edge: hold the message and return (not throw) so the delivery loop
   // consumes the outbound row; `applyA2aMessageGate` re-enters here with the
   // grant on approve.
@@ -287,6 +306,16 @@ export async function routeAgentMessage(
   }
 
   await performAgentRoute(msg, session, targetAgentGroupId);
+}
+
+function exceedsHopLimit(session: Session): boolean {
+  if (A2A_MAX_HOPS <= 0) return false;
+  const db = openInboundDb(session.agent_group_id, session.id);
+  try {
+    return countTrailingAgentInbound(db, session.agent_group_id, A2A_MAX_HOPS) >= A2A_MAX_HOPS;
+  } finally {
+    db.close();
+  }
 }
 
 const GATE_CARD_BODY_MAX = 1500;

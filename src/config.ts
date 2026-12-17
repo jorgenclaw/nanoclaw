@@ -42,6 +42,7 @@ const envConfig = readEnvFile([
   'MCP_SERVER_ENABLED',
   'WHISPER_BIN',
   'WHISPER_MODEL',
+  'A2A_MAX_HOPS',
 ]);
 
 /**
@@ -100,6 +101,17 @@ export const ONECLI_API_KEY = process.env.ONECLI_API_KEY || envConfig.ONECLI_API
 // Per-container resource caps, passed through to `docker run`. Default empty =
 // no flag added = today's unbounded behavior (don't OOM existing OSS workloads).
 // Operators opt in: CONTAINER_CPU_LIMIT=2, CONTAINER_MEMORY_LIMIT=8g.
+// Agent-to-agent hop limit. An agent may send to another agent only while it
+// has received fewer than this many consecutive agent messages since the last
+// non-agent input (a human/channel message or a scheduled task). Stops two
+// agents that each reply to every message from ping-ponging forever and
+// pinning the model. 0 disables the limit.
+export const A2A_MAX_HOPS = (() => {
+  const raw = process.env.A2A_MAX_HOPS || envConfig.A2A_MAX_HOPS;
+  const n = raw === undefined || raw === '' ? 10 : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10;
+})();
+
 export const CONTAINER_CPU_LIMIT = process.env.CONTAINER_CPU_LIMIT || envConfig.CONTAINER_CPU_LIMIT || '';
 export const CONTAINER_MEMORY_LIMIT = process.env.CONTAINER_MEMORY_LIMIT || envConfig.CONTAINER_MEMORY_LIMIT || '';
 
