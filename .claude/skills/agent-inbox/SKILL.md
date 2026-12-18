@@ -12,7 +12,7 @@ Read and execute pending task files from the container agent. Any host agent can
 
 ### 1. Scan for tasks
 
-List all `.md` files in `groups/main/agent-inbox/`. Exclude `responses/` (outbound reports) and `deferred/` (parked tasks). If empty, tell the user "No pending instructions" and stop.
+List all `.md` files in `groups/main/agent-inbox/`. Exclude `responses/` (outbound reports) and `deferred/` (parked tasks). If `/agent-inbox-status` already ran in this session, reuse its listing instead of rescanning. If empty, tell the user "No pending instructions" and stop.
 
 ### 2. Triage
 
@@ -27,7 +27,9 @@ Read ALL task files before executing any. Present the user with a numbered summa
 
 **Deferred tasks:** After listing active tasks, note the count of deferred tasks at the bottom (e.g., "Also: 3 deferred tasks in deferred/"). Do not process deferred tasks unless the user asks.
 
-Process `URGENT` tasks first, then `normal` tasks in alphabetical order.
+**Rework files first:** `rework-*.md` files are the highest priority — ahead of URGENT. Process them in round order (round-1 before round-2 for the same topic, etc.). Each rework file references an original topic the reviewer FAILed; that topic is not considered done until the rework passes review. There is no round cap — loop until PASS.
+
+Process **one task per run**. Priority order: `rework-*.md` files (round order), then `URGENT` tasks, then `normal` tasks alphabetically. After fully completing one task (execute → verify → report), stop and tell the user what remains — they direct the next one. Do not batch multiple tasks in a single run.
 
 ### 3. Pre-flight review
 
@@ -48,7 +50,7 @@ Apply the changes described in the task file. Follow the task's instructions fai
 
 ### 5. Verify
 
-Before deleting a task file, verify the result:
+Before considering a task done, verify the result:
 - If the task specifies a verification step, run it
 - If the task involved a build, confirm the build passed
 - If the task involved a deploy, confirm the new content is live
@@ -56,13 +58,15 @@ Before deleting a task file, verify the result:
 
 ### 6. Clean up
 
-Delete the task file only after verification passes. Report what was done for each task.
+Do **not** delete the task file — leave it in place. Task-file disposition belongs to the reviewer: `/agent-inbox-review` moves the task + report + verdict trio into `responses/archive/` together on a PASS verdict. Report what was done for each task.
 
 ### 7. Result reporting
 
 If a task's outcome needs to be communicated back to the container agent, write a response file to `agent-inbox/responses/` with a descriptive name like `report-<topic>.md`. Tell the user a report was left for the agent.
 
 Put a status line right under the title: `**Status:** Done`, or `**Status:** Blocked | Deferred | Open — <what it is waiting on>`. Step 8 uses it.
+
+**Hand off to the reviewer — manually.** Scott invokes each step of the workflow himself, in visible sessions, so he can watch every step and see which agents are actively working (load management on the host box). Do NOT spawn headless sessions for review. After writing the report, tell Scott: "Report `report-<topic>.md` is ready — invoke `/agent-inbox-review` in a reviewer session when you're ready." Then stop. The reviewer session (opened by Scott, fresh context) does the independent verification.
 
 ### 8. Sweep old reports
 
@@ -89,10 +93,10 @@ The `deferred/` subdirectory is invisible to the scan step — glob doesn't recu
 
 ## Error handling
 
-- If a task fails, stop processing and report the error. Do NOT delete the file.
+- If a task fails, stop processing and report the error. Do NOT delete the file. (The builder never deletes task files at all — disposition belongs to the reviewer, which archives on PASS; see step 6.)
 - If the build fails after edits, attempt to fix the build error. If you can't fix it, revert the changes, leave the task file, and report what went wrong.
 
 ## Notes
 
 - Task files may contain a "BEFORE EXECUTING" preamble — this is the agent asking you to review before acting. Always honor it.
-- Multiple tasks in one batch are independent unless they explicitly reference each other. Complete each fully before starting the next.
+- One task per run: complete the chosen task fully (execute → verify → report) before anything else. Exception: if two tasks explicitly reference each other (e.g., a `rework-*.md` and the task it failed review on), treat them as one unit.
