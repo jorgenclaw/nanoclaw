@@ -247,15 +247,6 @@ export const WATCH_SIGNAL_MIRROR_JID = process.env.WATCH_SIGNAL_MIRROR_JID || en
 export const WATCH_FIRMWARE_DIR =
   process.env.WATCH_FIRMWARE_DIR || envConfig.WATCH_FIRMWARE_DIR || path.join(DATA_DIR, 'watch-firmware');
 
-// White Noise (Nostr/MLS encrypted messaging)
-export const WN_BINARY_PATH =
-  process.env.WN_BINARY_PATH || envConfig.WN_BINARY_PATH || path.join(HOME_DIR, '.local', 'bin', 'wn');
-export const WN_SOCKET_PATH =
-  process.env.WN_SOCKET_PATH ||
-  envConfig.WN_SOCKET_PATH ||
-  path.join(HOME_DIR, '.local', 'share', 'whitenoise-cli', 'release', 'wnd.sock');
-export const WN_ACCOUNT_PUBKEY = process.env.WN_ACCOUNT_PUBKEY || envConfig.WN_ACCOUNT_PUBKEY || '';
-
 // Nostr DM (NIP-17)
 export const NOSTR_SIGNER_SOCKET =
   process.env.NOSTR_SIGNER_SOCKET || envConfig.NOSTR_SIGNER_SOCKET || '/run/nostr/signer.sock';

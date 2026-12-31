@@ -32,11 +32,11 @@ import { TurnResultTracker } from './opencode-turn-result.js';
  * sensible reply for the model to construct from text alone.
  *
  * Sniffer: only paths under known mounts (`/workspace/attachments` for
- * Signal, `/run/whitenoise/media_cache` for White Noise) are accepted, to
- * avoid prompt-injection where external content names a host file.
+ * Signal) are accepted, to avoid prompt-injection where external content
+ * names a host file.
  */
 const IMAGE_MARKER_RE = /\[Image:\s+(\/[^\]\s]+)\]/g;
-const ALLOWED_IMAGE_ROOTS = ['/workspace/attachments/', '/run/whitenoise/media_cache/'];
+const ALLOWED_IMAGE_ROOTS = ['/workspace/attachments/'];
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',

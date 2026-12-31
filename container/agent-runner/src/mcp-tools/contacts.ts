@@ -41,7 +41,7 @@ registerTools([
       inputSchema: {
         type: 'object' as const,
         properties: {
-          channelType: { type: 'string', description: 'Channel type: signal, nostr-dm, whitenoise' },
+          channelType: { type: 'string', description: 'Channel type: signal, nostr-dm' },
           platformId: { type: 'string', description: 'Platform identifier (Signal UUID, Nostr hex pubkey, etc.)' },
           displayName: { type: 'string', description: 'Contact display name' },
           folder: { type: 'string', description: 'Agent group folder name (lowercase, hyphens only, e.g. "john-doe")' },
