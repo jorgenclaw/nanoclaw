@@ -1,5 +1,5 @@
 // ⚠️ VENDORED — byte-identical copy of
-//   groups/main/projects/keyos-authorization/protocol/reference/canonical.ts (the frozen source of truth).
+//   groups/main/Personal/keyos-authorization/protocol/reference/canonical.ts (the frozen source of truth).
 //   DO NOT hand-edit. This file only imports node:crypto, so it is an exact copy (no extension fixes
 //   needed). Any change to the encoding here is a breaking protocol change; canonical.test.ts re-checks
 //   the frozen test vectors against this copy. To update, re-copy from the reference.
@@ -75,10 +75,7 @@ function lenStr(s: string): Buffer {
 // params without touching the hashing core.
 
 export type ParamValue =
-  | { t: 'u64'; v: bigint }
-  | { t: 'str'; v: string }
-  | { t: 'bytes'; v: Buffer }
-  | { t: 'bool'; v: boolean };
+  { t: 'u64'; v: bigint } | { t: 'str'; v: string } | { t: 'bytes'; v: Buffer } | { t: 'bool'; v: boolean };
 
 export type Params = Record<string, ParamValue>;
 

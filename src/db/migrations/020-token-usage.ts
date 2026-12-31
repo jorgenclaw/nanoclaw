@@ -1,4 +1,3 @@
-import type Database from 'better-sqlite3';
 import type { Migration } from './index.js';
 
 // Renumbered 010 → 013 → 020 across two upstream syncs to dodge filename
@@ -9,12 +8,12 @@ import type { Migration } from './index.js';
 export const migration020: Migration = {
   version: 20,
   name: 'token-usage',
-  up(db: Database.Database) {
-    db.exec(`
+  async up(db) {
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS token_usage (
         group_folder    TEXT NOT NULL,
         chat_jid        TEXT NOT NULL,
-        run_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        run_at          TEXT NOT NULL,
         input_tokens    INTEGER NOT NULL DEFAULT 0,
         output_tokens   INTEGER NOT NULL DEFAULT 0
       );

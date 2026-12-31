@@ -178,18 +178,21 @@ export function extractPollVote(vote: unknown): PollVote | null {
   return { targetSentTimestamp: ts, optionIndexes };
 }
 
-function insertCard(kind: CardKind, key: string, platformId: string, questionId: string): void {
-  getDb()
-    .prepare(
-      `INSERT OR IGNORE INTO signal_poll_cards (poll_timestamp, kind, platform_id, question_id, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    )
-    .run(key, kind, platformId, questionId, new Date().toISOString());
+async function insertCard(kind: CardKind, key: string, platformId: string, questionId: string): Promise<void> {
+  await getDb().run(
+    `INSERT OR IGNORE INTO signal_poll_cards (poll_timestamp, kind, platform_id, question_id, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    key,
+    kind,
+    platformId,
+    questionId,
+    new Date().toISOString(),
+  );
 }
 
 /** Record that the adapter delivered a card as a native poll. Idempotent. */
-export function recordPollCard(pollTimestamp: string, platformId: string, questionId: string): void {
-  insertCard('poll', pollTimestamp, platformId, questionId);
+export async function recordPollCard(pollTimestamp: string, platformId: string, questionId: string): Promise<void> {
+  await insertCard('poll', pollTimestamp, platformId, questionId);
 }
 
 /** Record that a card was delivered as plain text only — the poll was not
@@ -197,14 +200,12 @@ export function recordPollCard(pollTimestamp: string, platformId: string, questi
  *  last delivered text chunk's Signal timestamp: a stable idempotency key, so
  *  a delivery retry that re-sends the same chunk collapses via INSERT OR
  *  IGNORE instead of duplicating the pending row. */
-export function recordTextCard(textTimestamp: string, platformId: string, questionId: string): void {
-  insertCard('text', textTimestamp, platformId, questionId);
+export async function recordTextCard(textTimestamp: string, platformId: string, questionId: string): Promise<void> {
+  await insertCard('text', textTimestamp, platformId, questionId);
 }
 
-export function findPollCard(pollTimestamp: string): PollCardRow | undefined {
-  return getDb().prepare('SELECT * FROM signal_poll_cards WHERE poll_timestamp = ?').get(pollTimestamp) as
-    | PollCardRow
-    | undefined;
+export async function findPollCard(pollTimestamp: string): Promise<PollCardRow | undefined> {
+  return getDb().get<PollCardRow>('SELECT * FROM signal_poll_cards WHERE poll_timestamp = ?', pollTimestamp);
 }
 
 /**
@@ -212,22 +213,23 @@ export function findPollCard(pollTimestamp: string): PollCardRow | undefined {
  * Returns true for the single caller that won the race; every later caller
  * (double tap, changed vote) gets false and must not dispatch.
  */
-export function markPollCardAnswered(pollTimestamp: string): boolean {
-  const result = getDb()
-    .prepare('UPDATE signal_poll_cards SET answered_at = ? WHERE poll_timestamp = ? AND answered_at IS NULL')
-    .run(new Date().toISOString(), pollTimestamp);
+export async function markPollCardAnswered(pollTimestamp: string): Promise<boolean> {
+  const result = await getDb().run(
+    'UPDATE signal_poll_cards SET answered_at = ? WHERE poll_timestamp = ? AND answered_at IS NULL',
+    new Date().toISOString(),
+    pollTimestamp,
+  );
   return result.changes > 0;
 }
 
 /** Unanswered card timestamps for one chat, newest first. */
-export function pendingPollCardsFor(platformId: string): string[] {
-  const rows = getDb()
-    .prepare(
-      `SELECT poll_timestamp FROM signal_poll_cards
-       WHERE platform_id = ? AND answered_at IS NULL
-       ORDER BY created_at DESC, poll_timestamp DESC`,
-    )
-    .all(platformId) as { poll_timestamp: string }[];
+export async function pendingPollCardsFor(platformId: string): Promise<string[]> {
+  const rows = await getDb().all<{ poll_timestamp: string }>(
+    `SELECT poll_timestamp FROM signal_poll_cards
+     WHERE platform_id = ? AND answered_at IS NULL
+     ORDER BY created_at DESC, poll_timestamp DESC`,
+    platformId,
+  );
   return rows.map((r) => r.poll_timestamp);
 }
 
@@ -238,10 +240,15 @@ export interface CardAnswerDeps {
   terminatePoll(pollTimestamp: string, platformId: string): void;
 }
 
-function answerCard(row: PollCardRow, option: NormalizedOption, userId: string, deps: CardAnswerDeps): void {
+async function answerCard(
+  row: PollCardRow,
+  option: NormalizedOption,
+  userId: string,
+  deps: CardAnswerDeps,
+): Promise<void> {
   // The guard fires BEFORE onAction: at most one answer is ever dispatched,
   // even if two votes race or a changed vote arrives after the first.
-  if (!markPollCardAnswered(row.poll_timestamp)) {
+  if (!(await markPollCardAnswered(row.poll_timestamp))) {
     deps.sendText(row.platform_id, 'Already answered.');
     return;
   }
@@ -266,19 +273,23 @@ function mapVoteOption(indexes: number[], options: NormalizedOption[]): Normaliz
  * elsewhere gets a terminal reply; a valid first vote dispatches exactly one
  * answer.
  */
-export function handlePollVote(input: { vote: PollVote | null; userId: string; deps: CardAnswerDeps }): void {
+export async function handlePollVote(input: {
+  vote: PollVote | null;
+  userId: string;
+  deps: CardAnswerDeps;
+}): Promise<void> {
   const { vote, userId, deps } = input;
   if (!vote) return;
-  const row = findPollCard(String(vote.targetSentTimestamp));
+  const row = await findPollCard(String(vote.targetSentTimestamp));
   if (!row || row.kind !== 'poll') return;
-  const render = getAskQuestionRender(row.question_id);
+  const render = await getAskQuestionRender(row.question_id);
   if (!render) {
     deps.sendText(row.platform_id, 'That one was already answered.');
     return;
   }
   const option = mapVoteOption(vote.optionIndexes, render.options);
   if (!option) return; // every selected index out of range — ignore, card stays open
-  answerCard(row, option, userId, deps);
+  await answerCard(row, option, userId, deps);
 }
 
 /**
@@ -287,21 +298,21 @@ export function handlePollVote(input: { vote: PollVote | null; userId: string; d
  * vote takes. Mirrors the Matrix behavior — only the newest card with a live
  * render decides; a non-match is ordinary chat (returns false, routes normally).
  */
-export function tryTypedAnswer(input: {
+export async function tryTypedAnswer(input: {
   platformId: string;
   text: string;
   userId: string;
   deps: CardAnswerDeps;
-}): boolean {
-  const tsList = pendingPollCardsFor(input.platformId);
+}): Promise<boolean> {
+  const tsList = await pendingPollCardsFor(input.platformId);
   for (const ts of tsList) {
-    const row = findPollCard(ts);
+    const row = await findPollCard(ts);
     if (!row) continue;
-    const render = getAskQuestionRender(row.question_id);
+    const render = await getAskQuestionRender(row.question_id);
     if (!render) continue; // question resolved elsewhere — skip, like Matrix's pending filter
     const option = matchAnswer(input.text, render.options);
     if (!option) return false; // a card is open, but this is just chat
-    answerCard(row, option, input.userId, input.deps);
+    await answerCard(row, option, input.userId, input.deps);
     return true;
   }
   return false;

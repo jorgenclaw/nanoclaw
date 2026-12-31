@@ -3,10 +3,20 @@
 // invoice hash, that the payment result is written back, and that every fail-closed path writes a denial
 // instead of paying or hanging.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
+import fs from 'fs';
 import { createHash } from 'node:crypto';
-import { INBOUND_SCHEMA } from '../../../db/schema.js';
+
+vi.mock('../../../config.js', async () => {
+  const actual = await vi.importActual<typeof import('../../../config.js')>('../../../config.js');
+  return {
+    ...actual,
+    DATA_DIR: '/tmp/nanoclaw-test-passport-lightning',
+    GROUPS_DIR: '/tmp/nanoclaw-test-passport-lightning/groups',
+  };
+});
+
 import {
   AuthorizationService,
   EgressTokenStore,
@@ -19,14 +29,10 @@ import {
 import { handleLightningPay, type LightningExecutor, type LightningPayResult } from './lightning.js';
 import { paramsToWire } from './wire.js';
 import type { Session } from '../../../types.js';
+import { closeDb, initTestDb, runMigrations } from '../../../db/index.js';
+import { inboundDbPath } from '../../../mailbox/sqlite/paths.js';
 
 const passport = new StandInPassport();
-
-function inboundDb(): Database.Database {
-  const db = new Database(':memory:');
-  db.exec(INBOUND_SCHEMA);
-  return db;
-}
 
 function service(db: Database.Database, deny = false): AuthorizationService {
   const gateway = new PassportGateway({ pinnedPubkey: passport.pubkey, store: new SqliteActionStore(db) });
@@ -82,23 +88,50 @@ function content(actionId = 'pay-1', extra: Record<string, unknown> = {}, bolt11
   };
 }
 
-function readVerdict(inDb: Database.Database, actionId: string) {
-  const row = inDb.prepare('SELECT content, trigger FROM messages_in WHERE id = ?').get(`passport-resp-${actionId}`) as
-    | { content: string; trigger: number }
-    | undefined;
-  return row ? { ...JSON.parse(row.content), trigger: row.trigger } : undefined;
+// The handler writes verdicts through the session-mailbox seam (file-backed inbound.db under
+// DATA_DIR), so the reader opens that file instead of an in-memory db handed to the handler.
+function openInbound<T>(fn: (inDb: Database.Database) => T): T | undefined {
+  const file = inboundDbPath(SESSION.agent_group_id, SESSION.id);
+  if (!fs.existsSync(file)) return undefined;
+  const inDb = new Database(file);
+  try {
+    return fn(inDb);
+  } finally {
+    inDb.close();
+  }
+}
+
+function readVerdict(actionId: string) {
+  return openInbound((inDb) => {
+    const row = inDb
+      .prepare('SELECT content, trigger FROM messages_in WHERE id = ?')
+      .get(`passport-resp-${actionId}`) as { content: string; trigger: number } | undefined;
+    return row ? { ...JSON.parse(row.content), trigger: row.trigger } : undefined;
+  });
+}
+
+function inboundRowCount(): number {
+  return openInbound((inDb) => (inDb.prepare('SELECT COUNT(*) AS n FROM messages_in').get() as { n: number }).n) ?? 0;
 }
 
 describe('handleLightningPay', () => {
+  beforeEach(async () => {
+    fs.rmSync('/tmp/nanoclaw-test-passport-lightning/v2-sessions', { recursive: true, force: true });
+    await runMigrations(await initTestDb());
+  });
+
+  afterEach(async () => {
+    await closeDb();
+  });
+
   it('approves, executes the payment on the host, and writes the result back (trigger=0)', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec, calls } = mockExecutor();
 
-    await handleLightningPay(content(), SESSION, inDb, svc, exec);
+    await handleLightningPay(content(), SESSION, svc, exec);
 
-    const verdict = readVerdict(inDb, 'pay-1');
+    const verdict = readVerdict('pay-1');
     expect(verdict.type).toBe('lightning_payment');
     expect(verdict.authorized).toBe(true);
     expect(verdict.trigger).toBe(0);
@@ -106,12 +139,10 @@ describe('handleLightningPay', () => {
     expect(verdict.payment.preimage).toBe('deadbeef');
     expect(calls).toEqual([BOLT11]); // the host paid exactly the approved invoice
     dbHost.close();
-    inDb.close();
   });
 
   it('refuses to pay an invoice whose hash does not match the signed params (WYSIWYS), executor never runs', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec, calls } = mockExecutor();
 
@@ -119,79 +150,69 @@ describe('handleLightningPay', () => {
     const swapped = content('pay-swap');
     swapped.bolt11 = 'lnbc999n1pfakeDIFFERENTinvoice';
 
-    await handleLightningPay(swapped, SESSION, inDb, svc, exec);
+    await handleLightningPay(swapped, SESSION, svc, exec);
 
-    const verdict = readVerdict(inDb, 'pay-swap');
+    const verdict = readVerdict('pay-swap');
     expect(verdict.authorized).toBe(false);
     expect(verdict.reason).toMatch(/does not match/i);
     expect(calls).toEqual([]); // nothing paid
     dbHost.close();
-    inDb.close();
   });
 
   it('a deny responder writes a denial and never executes', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost, true);
     const { exec, calls } = mockExecutor();
 
-    await handleLightningPay(content('pay-deny'), SESSION, inDb, svc, exec);
+    await handleLightningPay(content('pay-deny'), SESSION, svc, exec);
 
-    const verdict = readVerdict(inDb, 'pay-deny');
+    const verdict = readVerdict('pay-deny');
     expect(verdict.authorized).toBe(false);
     expect(verdict.reason).toMatch(/denied/i);
     expect(calls).toEqual([]);
     dbHost.close();
-    inDb.close();
   });
 
   it('binds agentId to the session, not a container-supplied value', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec } = mockExecutor();
 
-    await handleLightningPay(content('pay-forge', { agentId: 'attacker-controlled' }), SESSION, inDb, svc, exec);
-    expect(readVerdict(inDb, 'pay-forge').authorized).toBe(true);
+    await handleLightningPay(content('pay-forge', { agentId: 'attacker-controlled' }), SESSION, svc, exec);
+    expect(readVerdict('pay-forge').authorized).toBe(true);
     dbHost.close();
-    inDb.close();
   });
 
   it('a failed payment (executor ok:false) is reported as authorized:true but payment.ok:false', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec } = mockExecutor({ ok: false, error: 'insufficient balance' });
 
-    await handleLightningPay(content('pay-fail'), SESSION, inDb, svc, exec);
+    await handleLightningPay(content('pay-fail'), SESSION, svc, exec);
 
-    const verdict = readVerdict(inDb, 'pay-fail');
+    const verdict = readVerdict('pay-fail');
     expect(verdict.authorized).toBe(true);
     expect(verdict.payment.ok).toBe(false);
     expect(verdict.payment.error).toMatch(/insufficient/i);
     dbHost.close();
-    inDb.close();
   });
 
   it('missing bolt11 fails closed (no execution, written denial)', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec, calls } = mockExecutor();
 
     const noInvoice = content('pay-noinv');
     (noInvoice as Record<string, unknown>).bolt11 = '';
 
-    await handleLightningPay(noInvoice, SESSION, inDb, svc, exec);
-    expect(readVerdict(inDb, 'pay-noinv').reason).toMatch(/missing bolt11/i);
+    await handleLightningPay(noInvoice, SESSION, svc, exec);
+    expect(readVerdict('pay-noinv').reason).toMatch(/missing bolt11/i);
     expect(calls).toEqual([]);
     dbHost.close();
-    inDb.close();
   });
 
   it('missing bolt11_sha256 binding fails closed', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec, calls } = mockExecutor();
 
@@ -203,26 +224,21 @@ describe('handleLightningPay', () => {
         params: paramsToWire({ amount_sats: { t: 'u64', v: 50n }, summary: { t: 'str', v: 'x' } }),
       },
       SESSION,
-      inDb,
       svc,
       exec,
     );
-    expect(readVerdict(inDb, 'pay-nohash').reason).toMatch(/bolt11_sha256/i);
+    expect(readVerdict('pay-nohash').reason).toMatch(/bolt11_sha256/i);
     expect(calls).toEqual([]);
     dbHost.close();
-    inDb.close();
   });
 
   it('missing actionId writes nothing', async () => {
     const dbHost = new Database(':memory:');
-    const inDb = inboundDb();
     const svc = service(dbHost);
     const { exec } = mockExecutor();
 
-    await handleLightningPay({ action: 'lightning_pay' }, SESSION, inDb, svc, exec);
-    const count = (inDb.prepare('SELECT COUNT(*) AS n FROM messages_in').get() as { n: number }).n;
-    expect(count).toBe(0);
+    await handleLightningPay({ action: 'lightning_pay' }, SESSION, svc, exec);
+    expect(inboundRowCount()).toBe(0);
     dbHost.close();
-    inDb.close();
   });
 });

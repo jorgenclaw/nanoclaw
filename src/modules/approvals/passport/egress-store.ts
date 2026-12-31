@@ -161,8 +161,7 @@ export class EgressTokenStore {
   /** Read-only peek for audit/tests. Does NOT consume. */
   state(actionId: string): 'authorized' | 'spent' | undefined {
     const row = this.db.prepare('SELECT state FROM passport_egress WHERE action_id = ?').get(actionId) as
-      | { state: 'authorized' | 'spent' }
-      | undefined;
+      { state: 'authorized' | 'spent' } | undefined;
     return row?.state;
   }
 }

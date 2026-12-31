@@ -60,7 +60,7 @@ vi.mock('../../db/agent-groups.js', () => ({
 }));
 vi.mock('../../db/connection.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../db/connection.js')>()),
-  getDb: () => ({ transaction: (fn: () => void) => () => fn() }),
+  getDb: () => ({ transaction: async (fn: () => unknown) => fn() }),
 }));
 vi.mock('../../db/messaging-groups.js', () => ({
   createMessagingGroup: (...a: unknown[]) => mockCreateMessagingGroup(...a),
@@ -117,7 +117,7 @@ const NEW_ROOM = { roomId: '!new:matrix.jorgenclaw.ai', platformId: 'matrix:!new
 async function runCreateRoom(content: Record<string, unknown>): Promise<void> {
   const wrapped = getDeliveryAction('create_matrix_room');
   expect(wrapped).toBeDefined();
-  await wrapped!(content, SESSION, undefined as never);
+  await wrapped!(content, SESSION);
 }
 
 function liveGrant(approvalId: string, payload: Record<string, unknown>): PendingApproval {
@@ -187,8 +187,8 @@ describe('create_matrix_room — every request is held', () => {
     expect(mockCreateMessagingGroup).not.toHaveBeenCalled();
   });
 
-  it('a non-agent actor is denied outright', () => {
-    const decision = guard(matrixRoomsCreate, { actor: { kind: 'human', userId: 'matrix:@x:y' }, payload: {} });
+  it('a non-agent actor is denied outright', async () => {
+    const decision = await guard(matrixRoomsCreate, { actor: { kind: 'human', userId: 'matrix:@x:y' }, payload: {} });
     expect(decision.effect).toBe('deny');
   });
 });

@@ -11,11 +11,9 @@
 // OneCLI callback) is what would consume that token to release a real credential, and is deliberately
 // not wired here.
 
-import type Database from 'better-sqlite3';
-
 import { registerDeliveryAction } from '../../../delivery.js';
 import { unguarded } from '../../../guard/index.js';
-import { insertMessage } from '../../../db/session-db.js';
+import { writeSessionMessage } from '../../../session-manager.js';
 import { log } from '../../../log.js';
 import type { Session } from '../../../types.js';
 import type { AuthorizationService } from './authorization-service.js';
@@ -46,9 +44,9 @@ function egressFromParams(params: Params): EgressBinding | null {
   return { method, host, path };
 }
 
-/** Write the verdict into inbound.db so the blocked tool poll resolves. trigger=0: don't wake the agent. */
-function writeVerdict(inDb: Database.Database, actionId: string, authorized: boolean, reason: string): void {
-  insertMessage(inDb, {
+/** Write the verdict into the session's inbound mailbox so the blocked tool poll resolves. trigger=false: don't wake the agent. */
+async function writeVerdict(session: Session, actionId: string, authorized: boolean, reason: string): Promise<void> {
+  await writeSessionMessage(session.agent_group_id, session.id, {
     id: `passport-resp-${actionId}`,
     kind: 'system',
     timestamp: new Date().toISOString(),
@@ -58,7 +56,7 @@ function writeVerdict(inDb: Database.Database, actionId: string, authorized: boo
     content: JSON.stringify({ type: 'passport_authorization', actionId, authorized, reason }),
     processAfter: null,
     recurrence: null,
-    trigger: 0,
+    trigger: false,
   });
 }
 
@@ -69,7 +67,6 @@ function writeVerdict(inDb: Database.Database, actionId: string, authorized: boo
 export async function handlePassportAuthorize(
   content: Record<string, unknown>,
   session: Session,
-  inDb: Database.Database,
   service: AuthorizationService,
 ): Promise<void> {
   const actionId = content.actionId as string;
@@ -82,7 +79,7 @@ export async function handlePassportAuthorize(
     const params = paramsFromWire((content.params as ParamsWire) ?? {});
     const egress = egressFromParams(params);
     if (!egress) {
-      writeVerdict(inDb, actionId, false, 'params missing method/host/path egress binding');
+      await writeVerdict(session, actionId, false, 'params missing method/host/path egress binding');
       return;
     }
 
@@ -99,7 +96,7 @@ export async function handlePassportAuthorize(
       ...(typeof content.egressTtlMs === 'number' ? { egressTtlMs: content.egressTtlMs } : {}),
     });
 
-    writeVerdict(inDb, actionId, result.authorized, result.reason);
+    await writeVerdict(session, actionId, result.authorized, result.reason);
     log.info('passport_authorize handled', {
       sessionId: session.id,
       actionId,
@@ -107,14 +104,14 @@ export async function handlePassportAuthorize(
       reason: result.reason,
     });
   } catch (err) {
-    writeVerdict(inDb, actionId, false, 'host exception → fail-closed');
+    await writeVerdict(session, actionId, false, 'host exception → fail-closed');
     log.error('passport_authorize errored', { sessionId: session.id, actionId, err });
   }
 }
 
 registerDeliveryAction(
   PASSPORT_AUTHORIZE_ACTION,
-  (content, session, inDb) => handlePassportAuthorize(content, session, inDb, getAuthorizationService()),
+  (content, session) => handlePassportAuthorize(content, session, getAuthorizationService()),
   unguarded(
     'gated by the Passport signed-authorization handshake (issue → sign → verify), a distinct ' +
       'cryptographic WYSIWYS mechanism from the guard/hold chat-approval-card system — see ' +

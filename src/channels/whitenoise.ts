@@ -43,7 +43,7 @@ function createWhiteNoiseAdapter(): ChannelAdapter | null {
   async function pollAllGroups(): Promise<void> {
     // All whitenoise messaging groups — queried fresh each sweep so new
     // registrations appear without adapter restart.
-    const wnConversations = getMessagingGroupsByChannel('whitenoise');
+    const wnConversations = await getMessagingGroupsByChannel('whitenoise');
     if (wnConversations.length === 0) return;
 
     for (const conv of wnConversations) {

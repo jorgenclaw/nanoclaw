@@ -21,7 +21,7 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const vectorsPath = path.resolve(
   here,
-  '../../../../groups/main/projects/keyos-authorization/protocol/test-vectors.json',
+  '../../../../groups/main/Personal/keyos-authorization/protocol/test-vectors.json',
 );
 const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8')) as {
   vectors: Array<Record<string, any>>;

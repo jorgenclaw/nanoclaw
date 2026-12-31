@@ -83,7 +83,7 @@ function newSink() {
 // ── Pure helpers ──
 
 describe('normalizeCardPayload', () => {
-  it('accepts the parsed object form and normalizes options', () => {
+  it('accepts the parsed object form and normalizes options', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q1',
@@ -95,7 +95,7 @@ describe('normalizeCardPayload', () => {
     expect(card?.options.map((o) => o.value)).toEqual(['Yes', 'no']);
   });
 
-  it('accepts a JSON-string payload', () => {
+  it('accepts a JSON-string payload', async () => {
     const card = normalizeCardPayload(
       JSON.stringify({ type: 'ask_question', questionId: 'q2', title: 'T', question: 'Q', options: [] }),
     );
@@ -103,7 +103,7 @@ describe('normalizeCardPayload', () => {
     expect(card?.options).toEqual([]);
   });
 
-  it('rejects non-question payloads, missing ids, and garbage', () => {
+  it('rejects non-question payloads, missing ids, and garbage', async () => {
     expect(normalizeCardPayload({ type: 'send_card', title: 'x' })).toBeNull();
     expect(normalizeCardPayload({ type: 'ask_question', title: 'x', question: 'Q', options: [] })).toBeNull();
     expect(normalizeCardPayload('not json')).toBeNull();
@@ -111,7 +111,7 @@ describe('normalizeCardPayload', () => {
     expect(normalizeCardPayload(null)).toBeNull();
   });
 
-  it('defaults missing title/question to empty strings', () => {
+  it('defaults missing title/question to empty strings', async () => {
     const card = normalizeCardPayload({ type: 'ask_question', questionId: 'q3', options: [] });
     expect(card?.title).toBe('');
     expect(card?.question).toBe('');
@@ -119,7 +119,7 @@ describe('normalizeCardPayload', () => {
 });
 
 describe('buildCardText', () => {
-  it('renders title, question, and a two-space-joined fallback line in order', () => {
+  it('renders title, question, and a two-space-joined fallback line in order', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q1',
@@ -135,7 +135,7 @@ describe('buildCardText', () => {
     );
   });
 
-  it('omits the fallback line when there are no options', () => {
+  it('omits the fallback line when there are no options', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q1',
@@ -146,7 +146,7 @@ describe('buildCardText', () => {
     expect(buildCardText(card)).toBe(['T', '', 'Q', ''].join('\n'));
   });
 
-  it('uses option labels (not values) in the fallback line', () => {
+  it('uses option labels (not values) in the fallback line', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q1',
@@ -160,7 +160,7 @@ describe('buildCardText', () => {
     expect(buildCardText(card)).toContain('1. Yes  2. No');
   });
 
-  it('passes shell-special characters through byte-identical (no textStyle, no escaping)', () => {
+  it('passes shell-special characters through byte-identical (no textStyle, no escaping)', async () => {
     // A run_on_host card carries an exact shell command. Every character that
     // Signal or a markdown renderer might interpret (*, _, ~, backticks) must
     // arrive exactly as typed — buildCardText never transforms the question.
@@ -186,11 +186,11 @@ describe('buildCardText', () => {
 });
 
 describe('truncateForPoll', () => {
-  it('passes short text through untouched', () => {
+  it('passes short text through untouched', async () => {
     expect(truncateForPoll('hello')).toBe('hello');
   });
 
-  it('truncates to 99 chars + ellipsis past 100', () => {
+  it('truncates to 99 chars + ellipsis past 100', async () => {
     const long = 'a'.repeat(150);
     const out = truncateForPoll(long);
     expect(out.length).toBe(100); // 99 + 1 ellipsis char
@@ -198,14 +198,14 @@ describe('truncateForPoll', () => {
     expect(out.slice(0, 99)).toBe('a'.repeat(99));
   });
 
-  it('leaves exactly-100-char text alone', () => {
+  it('leaves exactly-100-char text alone', async () => {
     const exact = 'a'.repeat(100);
     expect(truncateForPoll(exact)).toBe(exact);
   });
 });
 
 describe('pollOptions', () => {
-  it('returns truncated labels for 2–10 options', () => {
+  it('returns truncated labels for 2–10 options', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q1',
@@ -216,7 +216,7 @@ describe('pollOptions', () => {
     expect(pollOptions(card)).toEqual(['a', 'b', 'c']);
   });
 
-  it('returns null for fewer than 2 options', () => {
+  it('returns null for fewer than 2 options', async () => {
     expect(
       pollOptions(
         normalizeCardPayload({ type: 'ask_question', questionId: 'q', title: '', question: '', options: [] })!,
@@ -229,7 +229,7 @@ describe('pollOptions', () => {
     ).toBeNull();
   });
 
-  it('returns null for more than 10 options', () => {
+  it('returns null for more than 10 options', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q',
@@ -240,7 +240,7 @@ describe('pollOptions', () => {
     expect(pollOptions(card)).toBeNull();
   });
 
-  it('returns null when any label is empty after truncation', () => {
+  it('returns null when any label is empty after truncation', async () => {
     const card = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q',
@@ -261,17 +261,17 @@ describe('pollCreateRequest', () => {
     options: ['a', 'b'],
   })!;
 
-  it('builds a DM request with the raw recipient id', () => {
+  it('builds a DM request with the raw recipient id', async () => {
     const req = pollCreateRequest(card, 'uuid-123');
     expect(req).toEqual({ question: 'My Title', option: ['a', 'b'], noMulti: true, recipient: ['uuid-123'] });
   });
 
-  it('strips the group. prefix for group requests', () => {
+  it('strips the group. prefix for group requests', async () => {
     const req = pollCreateRequest(card, 'group.abc;123');
     expect(req).toEqual({ question: 'My Title', option: ['a', 'b'], noMulti: true, groupId: 'abc;123' });
   });
 
-  it('returns null when the poll is not sendable', () => {
+  it('returns null when the poll is not sendable', async () => {
     const single = normalizeCardPayload({
       type: 'ask_question',
       questionId: 'q',
@@ -284,27 +284,27 @@ describe('pollCreateRequest', () => {
 });
 
 describe('extractPollVote', () => {
-  it('accepts a well-formed vote', () => {
+  it('accepts a well-formed vote', async () => {
     const vote = extractPollVote({ targetSentTimestamp: 12345, optionIndexes: [0] });
     expect(vote).toEqual({ targetSentTimestamp: 12345, optionIndexes: [0] });
   });
 
-  it('rejects a missing or non-finite timestamp', () => {
+  it('rejects a missing or non-finite timestamp', async () => {
     expect(extractPollVote({ optionIndexes: [0] })).toBeNull();
     expect(extractPollVote({ targetSentTimestamp: NaN, optionIndexes: [0] })).toBeNull();
     expect(extractPollVote({ targetSentTimestamp: '123', optionIndexes: [0] })).toBeNull();
   });
 
-  it('rejects an empty optionIndexes (removed vote)', () => {
+  it('rejects an empty optionIndexes (removed vote)', async () => {
     expect(extractPollVote({ targetSentTimestamp: 1, optionIndexes: [] })).toBeNull();
   });
 
-  it('filters out non-integer and negative indexes', () => {
+  it('filters out non-integer and negative indexes', async () => {
     const vote = extractPollVote({ targetSentTimestamp: 1, optionIndexes: [0, -1, 1.5, 2] });
     expect(vote?.optionIndexes).toEqual([0, 2]);
   });
 
-  it('rejects null / non-object input', () => {
+  it('rejects null / non-object input', async () => {
     expect(extractPollVote(null)).toBeNull();
     expect(extractPollVote(undefined)).toBeNull();
     expect(extractPollVote('nope')).toBeNull();
@@ -314,53 +314,53 @@ describe('extractPollVote', () => {
 // ── DB-backed ──
 
 describe('signal_poll_cards CRUD', () => {
-  beforeEach(() => {
-    const db = initTestDb();
-    runMigrations(db);
+  beforeEach(async () => {
+    const db = await initTestDb();
+    await runMigrations(db);
   });
   afterEach(() => closeDb());
 
-  it('records, finds, and guards a card', () => {
-    recordPollCard('111', 'uuid-1', 'q1');
-    const row = findPollCard('111');
+  it('records, finds, and guards a card', async () => {
+    await recordPollCard('111', 'uuid-1', 'q1');
+    const row = await findPollCard('111');
     expect(row?.question_id).toBe('q1');
     expect(row?.platform_id).toBe('uuid-1');
     expect(row?.answered_at).toBeNull();
 
-    expect(markPollCardAnswered('111')).toBe(true);
-    expect(markPollCardAnswered('111')).toBe(false); // once-only guard
-    expect(findPollCard('111')?.answered_at).not.toBeNull();
+    expect(await markPollCardAnswered('111')).toBe(true);
+    expect(await markPollCardAnswered('111')).toBe(false); // once-only guard
+    expect((await findPollCard('111'))?.answered_at).not.toBeNull();
   });
 
-  it('is idempotent on duplicate poll timestamps', () => {
-    recordPollCard('222', 'uuid-1', 'q1');
-    recordPollCard('222', 'uuid-1', 'q1');
-    expect(findPollCard('222')).toBeDefined();
+  it('is idempotent on duplicate poll timestamps', async () => {
+    await recordPollCard('222', 'uuid-1', 'q1');
+    await recordPollCard('222', 'uuid-1', 'q1');
+    expect(await findPollCard('222')).toBeDefined();
   });
 
-  it('lists pending cards newest-first for a platform', () => {
-    recordPollCard('100', 'uuid-1', 'q1');
-    recordPollCard('200', 'uuid-1', 'q2');
-    recordPollCard('300', 'uuid-2', 'q3');
-    const pending = pendingPollCardsFor('uuid-1');
+  it('lists pending cards newest-first for a platform', async () => {
+    await recordPollCard('100', 'uuid-1', 'q1');
+    await recordPollCard('200', 'uuid-1', 'q2');
+    await recordPollCard('300', 'uuid-2', 'q3');
+    const pending = await pendingPollCardsFor('uuid-1');
     expect(pending).toEqual(['200', '100']);
-    expect(pendingPollCardsFor('uuid-2')).toEqual(['300']);
+    expect(await pendingPollCardsFor('uuid-2')).toEqual(['300']);
   });
 
-  it('drops answered cards from the pending list', () => {
-    recordPollCard('100', 'uuid-1', 'q1');
-    markPollCardAnswered('100');
-    expect(pendingPollCardsFor('uuid-1')).toEqual([]);
+  it('drops answered cards from the pending list', async () => {
+    await recordPollCard('100', 'uuid-1', 'q1');
+    await markPollCardAnswered('100');
+    expect(await pendingPollCardsFor('uuid-1')).toEqual([]);
   });
 });
 
 describe('handlePollVote', () => {
   let sink: ReturnType<typeof newSink>;
-  beforeEach(() => {
-    const db = initTestDb();
-    runMigrations(db);
-    createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
-    createMessagingGroup({
+  beforeEach(async () => {
+    const db = await initTestDb();
+    await runMigrations(db);
+    await createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
+    await createMessagingGroup({
       id: 'mg-1',
       channel_type: 'signal',
       platform_id: 'chan-1',
@@ -369,7 +369,7 @@ describe('handlePollVote', () => {
       unknown_sender_policy: 'strict',
       created_at: now(),
     });
-    createSession({
+    await createSession({
       id: 'sess-1',
       agent_group_id: 'ag-1',
       messaging_group_id: 'mg-1',
@@ -384,8 +384,8 @@ describe('handlePollVote', () => {
   });
   afterEach(() => closeDb());
 
-  function seedQuestion(questionId: string, options: NormalizedOption[]) {
-    createPendingQuestion({
+  async function seedQuestion(questionId: string, options: NormalizedOption[]) {
+    await createPendingQuestion({
       question_id: questionId,
       session_id: 'sess-1',
       message_out_id: 'mo-1',
@@ -398,8 +398,8 @@ describe('handlePollVote', () => {
     });
   }
 
-  it('silently ignores an unknown poll (never reaches the agent)', () => {
-    handlePollVote({
+  it('silently ignores an unknown poll (never reaches the agent)', async () => {
+    await handlePollVote({
       vote: { targetSentTimestamp: 999, optionIndexes: [0] },
       userId: 'signal:u1',
       deps: makeDeps(sink),
@@ -408,29 +408,29 @@ describe('handlePollVote', () => {
     expect(sink.texts).toEqual([]);
   });
 
-  it('silently ignores a null vote', () => {
-    handlePollVote({ vote: null, userId: 'signal:u1', deps: makeDeps(sink) });
+  it('silently ignores a null vote', async () => {
+    await handlePollVote({ vote: null, userId: 'signal:u1', deps: makeDeps(sink) });
     expect(sink.actions).toEqual([]);
   });
 
-  it('dispatches exactly one action for a valid vote', () => {
-    seedQuestion('q1', [opt('Approve', 'approve'), opt('Reject', 'reject')]);
-    recordPollCard('111', 'uuid-1', 'q1');
+  it('dispatches exactly one action for a valid vote', async () => {
+    await seedQuestion('q1', [opt('Approve', 'approve'), opt('Reject', 'reject')]);
+    await recordPollCard('111', 'uuid-1', 'q1');
     const vote: PollVote = { targetSentTimestamp: 111, optionIndexes: [0] };
-    handlePollVote({ vote, userId: 'signal:u1', deps: makeDeps(sink) });
+    await handlePollVote({ vote, userId: 'signal:u1', deps: makeDeps(sink) });
     expect(sink.actions).toEqual([['q1', 'approve', 'signal:u1']]);
     expect(sink.terminated).toEqual(['111']);
     expect(sink.texts).toEqual(['Answer sent: Approve']);
   });
 
-  it('routes a vote on the older poll to the older card (two pending cards, one chat)', () => {
-    seedQuestion('q-old', [opt('Approve', 'approve-old'), opt('Reject', 'reject-old')]);
-    seedQuestion('q-new', [opt('Approve', 'approve-new'), opt('Reject', 'reject-new')]);
-    recordPollCard('100', 'uuid-1', 'q-old'); // older poll
-    recordPollCard('200', 'uuid-1', 'q-new'); // newer poll
+  it('routes a vote on the older poll to the older card (two pending cards, one chat)', async () => {
+    await seedQuestion('q-old', [opt('Approve', 'approve-old'), opt('Reject', 'reject-old')]);
+    await seedQuestion('q-new', [opt('Approve', 'approve-new'), opt('Reject', 'reject-new')]);
+    await recordPollCard('100', 'uuid-1', 'q-old'); // older poll
+    await recordPollCard('200', 'uuid-1', 'q-new'); // newer poll
     // A vote naming the older poll's timestamp must answer the older card,
     // matched by poll timestamp — not by "newest pending card".
-    handlePollVote({
+    await handlePollVote({
       vote: { targetSentTimestamp: 100, optionIndexes: [0] },
       userId: 'signal:u1',
       deps: makeDeps(sink),
@@ -438,23 +438,23 @@ describe('handlePollVote', () => {
     expect(sink.actions).toEqual([['q-old', 'approve-old', 'signal:u1']]);
     expect(sink.terminated).toEqual(['100']);
     // The newer card is untouched and still open.
-    expect(findPollCard('200')?.answered_at).toBeNull();
+    expect((await findPollCard('200'))?.answered_at).toBeNull();
   });
 
-  it('once-only guard: a double tap dispatches one action and replies "Already answered."', () => {
-    seedQuestion('q1', [opt('Approve'), opt('Reject')]);
-    recordPollCard('111', 'uuid-1', 'q1');
+  it('once-only guard: a double tap dispatches one action and replies "Already answered."', async () => {
+    await seedQuestion('q1', [opt('Approve'), opt('Reject')]);
+    await recordPollCard('111', 'uuid-1', 'q1');
     const vote: PollVote = { targetSentTimestamp: 111, optionIndexes: [0] };
-    handlePollVote({ vote, userId: 'signal:u1', deps: makeDeps(sink) });
-    handlePollVote({ vote, userId: 'signal:u1', deps: makeDeps(sink) });
+    await handlePollVote({ vote, userId: 'signal:u1', deps: makeDeps(sink) });
+    await handlePollVote({ vote, userId: 'signal:u1', deps: makeDeps(sink) });
     expect(sink.actions.length).toBe(1);
     expect(sink.texts).toEqual(['Answer sent: Approve', 'Already answered.']);
   });
 
-  it('replies "That one was already answered." when the card is gone from pending', () => {
+  it('replies "That one was already answered." when the card is gone from pending', async () => {
     // No pending_questions row → getAskQuestionRender returns undefined.
-    recordPollCard('222', 'uuid-1', 'gone');
-    handlePollVote({
+    await recordPollCard('222', 'uuid-1', 'gone');
+    await handlePollVote({
       vote: { targetSentTimestamp: 222, optionIndexes: [0] },
       userId: 'signal:u1',
       deps: makeDeps(sink),
@@ -463,22 +463,22 @@ describe('handlePollVote', () => {
     expect(sink.texts).toEqual(['That one was already answered.']);
   });
 
-  it('ignores a vote whose every index is out of range (card stays open)', () => {
-    seedQuestion('q1', [opt('Approve'), opt('Reject')]);
-    recordPollCard('111', 'uuid-1', 'q1');
-    handlePollVote({
+  it('ignores a vote whose every index is out of range (card stays open)', async () => {
+    await seedQuestion('q1', [opt('Approve'), opt('Reject')]);
+    await recordPollCard('111', 'uuid-1', 'q1');
+    await handlePollVote({
       vote: { targetSentTimestamp: 111, optionIndexes: [5] },
       userId: 'signal:u1',
       deps: makeDeps(sink),
     });
     expect(sink.actions).toEqual([]);
-    expect(findPollCard('111')?.answered_at).toBeNull();
+    expect((await findPollCard('111'))?.answered_at).toBeNull();
   });
 
-  it('never matches a text-only card — a vote can only answer a real poll', () => {
-    seedQuestion('q1', [opt('Approve'), opt('Reject')]);
-    recordTextCard('123', 'uuid-1', 'q1');
-    handlePollVote({
+  it('never matches a text-only card — a vote can only answer a real poll', async () => {
+    await seedQuestion('q1', [opt('Approve'), opt('Reject')]);
+    await recordTextCard('123', 'uuid-1', 'q1');
+    await handlePollVote({
       vote: { targetSentTimestamp: 123, optionIndexes: [0] },
       userId: 'signal:u1',
       deps: makeDeps(sink),
@@ -486,17 +486,17 @@ describe('handlePollVote', () => {
     expect(sink.actions).toEqual([]);
     expect(sink.texts).toEqual([]);
     // The text-only card stays open — a stray vote must not consume it.
-    expect(findPollCard('123')?.answered_at).toBeNull();
+    expect((await findPollCard('123'))?.answered_at).toBeNull();
   });
 });
 
 describe('tryTypedAnswer', () => {
   let sink: ReturnType<typeof newSink>;
-  beforeEach(() => {
-    const db = initTestDb();
-    runMigrations(db);
-    createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
-    createMessagingGroup({
+  beforeEach(async () => {
+    const db = await initTestDb();
+    await runMigrations(db);
+    await createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
+    await createMessagingGroup({
       id: 'mg-1',
       channel_type: 'signal',
       platform_id: 'chan-1',
@@ -505,7 +505,7 @@ describe('tryTypedAnswer', () => {
       unknown_sender_policy: 'strict',
       created_at: now(),
     });
-    createSession({
+    await createSession({
       id: 'sess-1',
       agent_group_id: 'ag-1',
       messaging_group_id: 'mg-1',
@@ -520,8 +520,8 @@ describe('tryTypedAnswer', () => {
   });
   afterEach(() => closeDb());
 
-  function seedQuestion(questionId: string, options: NormalizedOption[]) {
-    createPendingQuestion({
+  async function seedQuestion(questionId: string, options: NormalizedOption[]) {
+    await createPendingQuestion({
       question_id: questionId,
       session_id: 'sess-1',
       message_out_id: 'mo-1',
@@ -534,19 +534,24 @@ describe('tryTypedAnswer', () => {
     });
   }
 
-  it('answers a matching typed reply and dispatches once', () => {
-    seedQuestion('q1', [opt('Approve'), opt('Reject')]);
-    recordPollCard('111', 'uuid-1', 'q1');
-    const consumed = tryTypedAnswer({ platformId: 'uuid-1', text: '1', userId: 'signal:u1', deps: makeDeps(sink) });
+  it('answers a matching typed reply and dispatches once', async () => {
+    await seedQuestion('q1', [opt('Approve'), opt('Reject')]);
+    await recordPollCard('111', 'uuid-1', 'q1');
+    const consumed = await tryTypedAnswer({
+      platformId: 'uuid-1',
+      text: '1',
+      userId: 'signal:u1',
+      deps: makeDeps(sink),
+    });
     expect(consumed).toBe(true);
     expect(sink.actions).toEqual([['q1', 'Approve', 'signal:u1']]);
     expect(sink.texts).toEqual(['Answer sent: Approve']);
   });
 
-  it('does not swallow ordinary chat (returns false, no action)', () => {
-    seedQuestion('q1', [opt('Approve'), opt('Reject')]);
-    recordPollCard('111', 'uuid-1', 'q1');
-    const consumed = tryTypedAnswer({
+  it('does not swallow ordinary chat (returns false, no action)', async () => {
+    await seedQuestion('q1', [opt('Approve'), opt('Reject')]);
+    await recordPollCard('111', 'uuid-1', 'q1');
+    const consumed = await tryTypedAnswer({
       platformId: 'uuid-1',
       text: 'what is the weather',
       userId: 'signal:u1',
@@ -556,17 +561,24 @@ describe('tryTypedAnswer', () => {
     expect(sink.actions).toEqual([]);
   });
 
-  it('returns false when no card is pending', () => {
-    expect(tryTypedAnswer({ platformId: 'uuid-1', text: '1', userId: 'signal:u1', deps: makeDeps(sink) })).toBe(false);
+  it('returns false when no card is pending', async () => {
+    expect(await tryTypedAnswer({ platformId: 'uuid-1', text: '1', userId: 'signal:u1', deps: makeDeps(sink) })).toBe(
+      false,
+    );
     expect(sink.actions).toEqual([]);
   });
 
-  it('skips a card whose question is no longer resolvable and keeps looking', () => {
+  it('skips a card whose question is no longer resolvable and keeps looking', async () => {
     // Two cards for the same platform: newest has a dead question, older is live.
-    seedQuestion('q-live', [opt('Approve'), opt('Reject')]);
-    recordPollCard('200', 'uuid-1', 'q-live'); // newest
-    recordPollCard('100', 'uuid-1', 'q-dead'); // older, no pending_questions row
-    const consumed = tryTypedAnswer({ platformId: 'uuid-1', text: '1', userId: 'signal:u1', deps: makeDeps(sink) });
+    await seedQuestion('q-live', [opt('Approve'), opt('Reject')]);
+    await recordPollCard('200', 'uuid-1', 'q-live'); // newest
+    await recordPollCard('100', 'uuid-1', 'q-dead'); // older, no pending_questions row
+    const consumed = await tryTypedAnswer({
+      platformId: 'uuid-1',
+      text: '1',
+      userId: 'signal:u1',
+      deps: makeDeps(sink),
+    });
     expect(consumed).toBe(true);
     expect(sink.actions).toEqual([['q-live', 'Approve', 'signal:u1']]);
   });
@@ -640,8 +652,8 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     return calls.filter((c) => c.method === method);
   }
 
-  function seedQuestion(questionId: string, options: NormalizedOption[]) {
-    createPendingQuestion({
+  async function seedQuestion(questionId: string, options: NormalizedOption[]) {
+    await createPendingQuestion({
       question_id: questionId,
       session_id: 'sess-1',
       message_out_id: 'mo-1',
@@ -662,16 +674,14 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     // Env vars (phone, TCP port) were set by vi.hoisted above, before config.ts
     // evaluated — the signal adapter's factory reads them at import time.
     await import('./signal.js');
-    await initChannelAdapters(
-      (): ChannelSetup => ({
-        onInbound: () => {},
-        onInboundEvent: () => {},
-        onMetadata: () => {},
-        onAction: (questionId, selectedOption, userId) => {
-          sink.actions.push([questionId, selectedOption, userId]);
-        },
-      }),
-    );
+    await initChannelAdapters((): ChannelSetup => ({
+      onInbound: () => {},
+      onInboundEvent: () => {},
+      onMetadata: () => {},
+      onAction: (questionId, selectedOption, userId) => {
+        sink.actions.push([questionId, selectedOption, userId]);
+      },
+    }));
     adapter = getChannelAdapterExact('signal')!;
   });
 
@@ -684,11 +694,11 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     else process.env.SIGNAL_CLI_TCP_PORT = savedSignalEnv.port;
   });
 
-  beforeEach(() => {
-    const db = initTestDb();
-    runMigrations(db);
-    createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
-    createMessagingGroup({
+  beforeEach(async () => {
+    const db = await initTestDb();
+    await runMigrations(db);
+    await createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
+    await createMessagingGroup({
       id: 'mg-1',
       channel_type: 'signal',
       platform_id: 'chan-1',
@@ -697,7 +707,7 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
       unknown_sender_policy: 'strict',
       created_at: now(),
     });
-    createSession({
+    await createSession({
       id: 'sess-1',
       agent_group_id: 'ag-1',
       messaging_group_id: 'mg-1',
@@ -716,7 +726,7 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
 
   it('(a) sendPollCreate failure degrades to a recorded text card; a typed "1" answers it, no poll terminated', async () => {
     pollCreateFails = true;
-    seedQuestion('q1', [opt('Approve', 'approve'), opt('Reject', 'reject')]);
+    await seedQuestion('q1', [opt('Approve', 'approve'), opt('Reject', 'reject')]);
     const ret = await adapter.deliver('uuid-1', null, {
       kind: 'chat',
       content: { type: 'ask_question', questionId: 'q1', title: 'T', question: 'Q', options: ['Approve', 'Reject'] },
@@ -725,7 +735,7 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     expect(callsFor('send').length).toBe(1);
     expect(callsFor('sendPollCreate').length).toBe(1);
     // ...and the card is recorded as text-only, keyed by the text timestamp.
-    const row = findPollCard(String(ret));
+    const row = await findPollCard(String(ret));
     expect(row?.kind).toBe('text');
     expect(row?.question_id).toBe('q1');
     expect(row?.platform_id).toBe('uuid-1');
@@ -742,11 +752,11 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     expect(sink.actions).toEqual([['q1', 'approve', 'signal:uuid-1']]);
     // No poll was ever terminated — there was none to terminate.
     expect(callsFor('sendPollTerminate')).toEqual([]);
-    expect(findPollCard(String(ret))?.answered_at).not.toBeNull();
+    expect((await findPollCard(String(ret)))?.answered_at).not.toBeNull();
   });
 
   it('(b) 11 options → no poll attempted; the text-only card still answers a typed "1"', async () => {
-    seedQuestion(
+    await seedQuestion(
       'q1',
       Array.from({ length: 11 }, (_, i) => opt(`o${i}`, `v${i}`)),
     );
@@ -763,7 +773,7 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     // sendPollCreate is never attempted for an unsendable option count.
     expect(callsFor('sendPollCreate')).toEqual([]);
     expect(callsFor('send').length).toBe(1);
-    const row = findPollCard(String(ret));
+    const row = await findPollCard(String(ret));
     expect(row?.kind).toBe('text');
     expect(row?.platform_id).toBe('uuid-2');
     pushReceive({
@@ -774,7 +784,7 @@ describe('deliver() card fallback (real adapter, fake signal-cli)', () => {
     });
     await vi.waitFor(() => expect(sink.actions.length).toBe(1), { timeout: 5000 });
     expect(sink.actions).toEqual([['q1', 'v0', 'signal:uuid-2']]);
-    expect(findPollCard(String(ret))?.answered_at).not.toBeNull();
+    expect((await findPollCard(String(ret)))?.answered_at).not.toBeNull();
   });
 });
 
@@ -785,20 +795,20 @@ describe('signal_poll_cards restart persistence', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'signal-cards-restart-'));
     dbPath = path.join(dir, 'v2.db');
   });
-  afterEach(() => {
-    closeDb();
+  afterEach(async () => {
+    await closeDb();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('a card written before a restart is found after a fresh init', () => {
-    initDb(dbPath);
-    runMigrations(getDb());
-    recordPollCard('555', 'uuid-1', 'q1');
-    closeDb(); // simulate process exit
+  it('a card written before a restart is found after a fresh init', async () => {
+    await initDb(dbPath);
+    await runMigrations(getDb());
+    await recordPollCard('555', 'uuid-1', 'q1');
+    await closeDb(); // simulate process exit
 
-    initDb(dbPath); // simulate restart
-    runMigrations(getDb()); // idempotent — already-applied migrations are skipped
-    const row = findPollCard('555');
+    await initDb(dbPath); // simulate restart
+    await runMigrations(getDb()); // idempotent — already-applied migrations are skipped
+    const row = await findPollCard('555');
     expect(row?.question_id).toBe('q1');
     expect(row?.platform_id).toBe('uuid-1');
     expect(row?.answered_at).toBeNull();

@@ -1,5 +1,5 @@
 // ⚠️ VENDORED — byte-identical copy of
-//   groups/main/projects/keyos-authorization/protocol/reference/verify.ts (the frozen source of truth).
+//   groups/main/Personal/keyos-authorization/protocol/reference/verify.ts (the frozen source of truth).
 //   DO NOT hand-edit the security logic here. Only the relative import extension was changed
 //   (./canonical.ts → ./canonical.js) so it compiles under the host's NodeNext module resolution.
 //   To update: re-copy from the reference and re-apply that one extension fix. canonical.test.ts

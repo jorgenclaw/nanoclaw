@@ -90,23 +90,23 @@ describe('findPendingCard', () => {
     getContent: () => (id ? { body: 'card', [QUESTION_KEY]: { id } } : { body: 'chat' }),
   });
 
-  it('picks the newest card that is still pending', () => {
+  it('picks the newest card that is still pending', async () => {
     const events = [ev(BOT, 'newest'), ev(BOT, 'older')]; // newest first
-    expect(findPendingCard(events, BOT, () => true)).toBe('newest');
+    expect(await findPendingCard(events, BOT, () => true)).toBe('newest');
   });
 
-  it('skips cards that were already answered', () => {
+  it('skips cards that were already answered', async () => {
     const events = [ev(BOT, 'answered'), ev(BOT, 'still-open')];
-    expect(findPendingCard(events, BOT, (id) => id === 'still-open')).toBe('still-open');
+    expect(await findPendingCard(events, BOT, (id) => id === 'still-open')).toBe('still-open');
   });
 
-  it("ignores other people's messages, plain chat, and forged markers", () => {
+  it("ignores other people's messages, plain chat, and forged markers", async () => {
     const events = [ev('@stranger:matrix.jorgenclaw.ai', 'forged'), ev(BOT), ev(BOT, 'real')];
-    expect(findPendingCard(events, BOT, () => true)).toBe('real');
+    expect(await findPendingCard(events, BOT, () => true)).toBe('real');
   });
 
-  it('returns null when nothing is pending', () => {
-    expect(findPendingCard([ev(BOT, 'a')], BOT, () => false)).toBeNull();
-    expect(findPendingCard([], BOT, () => true)).toBeNull();
+  it('returns null when nothing is pending', async () => {
+    expect(await findPendingCard([ev(BOT, 'a')], BOT, () => false)).toBeNull();
+    expect(await findPendingCard([], BOT, () => true)).toBeNull();
   });
 });

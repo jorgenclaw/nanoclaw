@@ -9,7 +9,7 @@
 // it gates a real credential — a process restart that forgot issued nonces would let a captured
 // approval replay, and a non-atomic consume() would allow concurrent reuse of one approval. The
 // interface (NonceStore from verify.ts) is shaped so a durable impl is a drop-in. See
-// groups/main/projects/keyos-authorization/gateway-enforcement-notes.md.
+// groups/main/Personal/keyos-authorization/gateway-enforcement-notes.md.
 
 import { randomBytes } from 'node:crypto';
 import { requestHash, type AuthRequest, type Params } from './canonical.js';

@@ -85,10 +85,10 @@ type RoomAdapter = Partial<MatrixRoomCapable>;
  * instance `matrix-<folder>` wins; the default `matrix` instance belongs to
  * the agent that is already wired to Matrix (Jorgenclaw). Otherwise none.
  */
-export function matrixInstanceFor(group: AgentGroup): string | null {
+export async function matrixInstanceFor(group: AgentGroup): Promise<string | null> {
   const own = matrixInstanceName(group.folder);
   if (getChannelAdapterExact(own)) return own;
-  const wiredToDefault = getMessagingGroupsByAgentGroup(group.id).some(
+  const wiredToDefault = (await getMessagingGroupsByAgentGroup(group.id)).some(
     (mg) => mg.channel_type === 'matrix' && (mg.instance ?? 'matrix') === 'matrix',
   );
   if (wiredToDefault && getChannelAdapterExact('matrix')) return 'matrix';
@@ -96,16 +96,16 @@ export function matrixInstanceFor(group: AgentGroup): string | null {
 }
 
 /** Owners' Matrix ids ("matrix:@x:y" user ids with the prefix stripped). */
-function ownerMatrixIds(): string[] {
-  return getOwners()
+async function ownerMatrixIds(): Promise<string[]> {
+  return (await getOwners())
     .map((r) => r.user_id)
     .filter((id) => id.startsWith('matrix:'))
     .map((id) => id.slice('matrix:'.length));
 }
 
 /** Validate a request against the live system and resolve everything the action needs. */
-export function resolveRequest(content: Record<string, unknown>, session: Session): Resolved {
-  const requester = getAgentGroup(session.agent_group_id);
+export async function resolveRequest(content: Record<string, unknown>, session: Session): Promise<Resolved> {
+  const requester = await getAgentGroup(session.agent_group_id);
   if (!requester) return { ok: false, error: 'your agent group was not found.' };
 
   const name = typeof content.name === 'string' ? content.name.trim() : '';
@@ -123,7 +123,7 @@ export function resolveRequest(content: Record<string, unknown>, session: Sessio
 
   let invite: string[];
   if (content.invite == null) {
-    invite = ownerMatrixIds();
+    invite = await ownerMatrixIds();
     if (invite.length === 0) {
       return {
         ok: false,
@@ -145,8 +145,8 @@ export function resolveRequest(content: Record<string, unknown>, session: Sessio
   let target = requester;
   const agentArg = typeof content.agent === 'string' ? content.agent.trim() : '';
   if (agentArg && normalizeName(agentArg) !== normalizeName(requester.name)) {
-    const dest = getDestinationByName(requester.id, normalizeName(agentArg));
-    const found = dest && dest.target_type === 'agent' ? getAgentGroup(dest.target_id) : undefined;
+    const dest = await getDestinationByName(requester.id, normalizeName(agentArg));
+    const found = dest && dest.target_type === 'agent' ? await getAgentGroup(dest.target_id) : undefined;
     if (!found) {
       return {
         ok: false,
@@ -156,7 +156,7 @@ export function resolveRequest(content: Record<string, unknown>, session: Sessio
     target = found;
   }
 
-  const instance = matrixInstanceFor(target);
+  const instance = await matrixInstanceFor(target);
   if (!instance) {
     return {
       ok: false,
@@ -174,7 +174,7 @@ export function resolveRequest(content: Record<string, unknown>, session: Sessio
   // addressed by. Otherwise the room is made exactly as before.
   let quiet: QuietMember | null = null;
   if (target.id !== requester.id) {
-    const requesterInstance = matrixInstanceFor(requester);
+    const requesterInstance = await matrixInstanceFor(requester);
     const requesterAdapter = requesterInstance
       ? (getChannelAdapterExact(requesterInstance) as RoomAdapter | undefined)
       : undefined;
@@ -189,10 +189,10 @@ export function resolveRequest(content: Record<string, unknown>, session: Sessio
 }
 
 /** Guard precheck: malformed requests are answered without ever creating a hold. */
-export function validateCreateMatrixRoom(content: Record<string, unknown>, session: Session): boolean {
-  const r = resolveRequest(content, session);
+export async function validateCreateMatrixRoom(content: Record<string, unknown>, session: Session): Promise<boolean> {
+  const r = await resolveRequest(content, session);
   if (!r.ok) {
-    notifyAgent(session, `create_matrix_room failed: ${r.error}`);
+    await notifyAgent(session, `create_matrix_room failed: ${r.error}`);
     return false;
   }
   return true;
@@ -200,9 +200,9 @@ export function validateCreateMatrixRoom(content: Record<string, unknown>, sessi
 
 /** Guard hold: card the owner. The payload carries the RESOLVED invite list, so replay creates exactly what was approved. */
 export async function requestCreateMatrixRoomHold(content: Record<string, unknown>, session: Session): Promise<void> {
-  const r = resolveRequest(content, session);
+  const r = await resolveRequest(content, session);
   if (!r.ok) return; // precheck already answered the requester
-  const requester = getAgentGroup(session.agent_group_id);
+  const requester = await getAgentGroup(session.agent_group_id);
   if (!requester) return;
 
   const { req } = r;
@@ -230,15 +230,15 @@ export async function requestCreateMatrixRoomHold(content: Record<string, unknow
 
 /** Guard allow body: creates the room, wires it to its agent, tells the requester. */
 export async function createMatrixRoom(content: Record<string, unknown>, session: Session): Promise<void> {
-  const r = resolveRequest(content, session);
+  const r = await resolveRequest(content, session);
   if (!r.ok) {
-    notifyAgent(session, `create_matrix_room failed: ${r.error}`);
+    await notifyAgent(session, `create_matrix_room failed: ${r.error}`);
     return;
   }
   const { req } = r;
   const adapter = getChannelAdapterExact(req.instance) as RoomAdapter | undefined;
   if (!adapter?.createMatrixRoom) {
-    notifyAgent(session, 'create_matrix_room failed: Matrix is not connected right now. Try again later.');
+    await notifyAgent(session, 'create_matrix_room failed: Matrix is not connected right now. Try again later.');
     return;
   }
 
@@ -254,7 +254,7 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
     });
   } catch (err) {
     log.error('create_matrix_room: homeserver refused', { name: req.name, err });
-    notifyAgent(session, `create_matrix_room failed: the Matrix server refused (${(err as Error).message}).`);
+    await notifyAgent(session, `create_matrix_room failed: the Matrix server refused (${(err as Error).message}).`);
     return;
   }
 
@@ -275,8 +275,8 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
   const mgId = `mg-${suffix()}`;
   const quietMgId = req.quiet ? `mg-${suffix()}` : null;
   try {
-    getDb().transaction(() => {
-      createMessagingGroup({
+    await getDb().transaction(async () => {
+      await createMessagingGroup({
         id: mgId,
         channel_type: 'matrix',
         instance: req.instance,
@@ -287,7 +287,7 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
         unknown_sender_policy: 'strict',
         created_at: now,
       });
-      createMessagingGroupAgent({
+      await createMessagingGroupAgent({
         id: `mga-${suffix()}`,
         messaging_group_id: mgId,
         agent_group_id: req.target.id,
@@ -304,7 +304,7 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
         // The same room seen through the requester's own account: its own messaging
         // group (the instance is part of the key), answering only when addressed by
         // name and keeping everything else as silent background.
-        createMessagingGroup({
+        await createMessagingGroup({
           id: quietMgId,
           channel_type: 'matrix',
           instance: req.quiet.instance,
@@ -314,7 +314,7 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
           unknown_sender_policy: 'strict',
           created_at: now,
         });
-        createMessagingGroupAgent({
+        await createMessagingGroupAgent({
           id: `mga-${suffix()}`,
           messaging_group_id: quietMgId,
           agent_group_id: req.quiet.requester.id,
@@ -327,10 +327,10 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
           created_at: now,
         });
       }
-    })();
+    });
   } catch (err) {
     log.error('create_matrix_room: room created but wiring failed', { roomId: created.roomId, err });
-    notifyAgent(
+    await notifyAgent(
       session,
       `The room "${req.name}" was created in Matrix (${created.roomId}) but connecting it failed: ${(err as Error).message}. Tell Scott.`,
     );
@@ -339,12 +339,13 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
 
   // The wiring's destination row exists centrally; project it into the
   // running session so send_message(to=...) works right away.
-  if (req.target.id === session.agent_group_id || req.quiet) writeDestinations(session.agent_group_id, session.id);
+  if (req.target.id === session.agent_group_id || req.quiet)
+    await writeDestinations(session.agent_group_id, session.id);
 
-  const destination = getDestinationByTarget(req.target.id, 'channel', mgId)?.local_name;
+  const destination = (await getDestinationByTarget(req.target.id, 'channel', mgId))?.local_name;
   const quietDestination =
     req.quiet && quietMgId
-      ? getDestinationByTarget(req.quiet.requester.id, 'channel', quietMgId)?.local_name
+      ? (await getDestinationByTarget(req.quiet.requester.id, 'channel', quietMgId))?.local_name
       : undefined;
   log.info('Matrix room created for agent', {
     roomId: created.roomId,
@@ -360,7 +361,7 @@ export async function createMatrixRoom(content: Record<string, unknown>, session
   // answer Scott's direct-chat message inside it. Keep answering each message
   // in the conversation it came from.
   const isSelf = req.target.id === session.agent_group_id;
-  notifyAgent(
+  await notifyAgent(
     session,
     `The room "${req.name}" was created and ${req.invite.join(', ')} was invited (they must accept the invite in Element X first). ` +
       'This is only a report. Do NOT post in that room yourself, and keep answering every message in the conversation it came from. ' +

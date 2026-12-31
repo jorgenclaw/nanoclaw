@@ -42,9 +42,10 @@ registerDeliveryAction(
     const userId = `${channelType}:${platformId}`;
 
     // Create user if not exists
-    const existingUser = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+    const existingUser = await db.get('SELECT id FROM users WHERE id = ?', userId);
     if (!existingUser) {
-      db.prepare('INSERT INTO users (id, kind, display_name, created_at) VALUES (?, ?, ?, ?)').run(
+      await db.run(
+        'INSERT INTO users (id, kind, display_name, created_at) VALUES (?, ?, ?, ?)',
         userId,
         channelType,
         displayName,
@@ -54,10 +55,10 @@ registerDeliveryAction(
     }
 
     // Get or create agent group
-    let ag = getAgentGroupByFolder(folder);
+    let ag = await getAgentGroupByFolder(folder);
     if (!ag) {
       const agId = genId('ag');
-      createAgentGroup({
+      await createAgentGroup({
         id: agId,
         name: displayName,
         folder,
@@ -73,10 +74,10 @@ registerDeliveryAction(
     }
 
     // Get or create messaging group
-    let mg = getMessagingGroupByPlatform(channelType, platformId);
+    let mg = await getMessagingGroupByPlatform(channelType, platformId);
     if (!mg) {
       const mgId = genId('mg');
-      createMessagingGroup({
+      await createMessagingGroup({
         id: mgId,
         channel_type: channelType,
         platform_id: platformId,
@@ -98,14 +99,16 @@ registerDeliveryAction(
     }
 
     // Wire messaging group to agent group
-    const existingWiring = db
-      .prepare('SELECT id FROM messaging_group_agents WHERE messaging_group_id = ? AND agent_group_id = ?')
-      .get(mg.id, ag.id);
+    const existingWiring = await db.get(
+      'SELECT id FROM messaging_group_agents WHERE messaging_group_id = ? AND agent_group_id = ?',
+      mg.id,
+      ag.id,
+    );
     if (!existingWiring) {
       // Post-engage-modes schema: replace old trigger_rules JSON with the
       // four explicit columns. requiresTrigger=true → engage on @Jorgenclaw
       // pattern; requiresTrigger=false → engage on everything ('.').
-      createMessagingGroupAgent({
+      await createMessagingGroupAgent({
         id: genId('mga'),
         messaging_group_id: mg.id,
         agent_group_id: ag.id,
@@ -121,31 +124,41 @@ registerDeliveryAction(
     }
 
     // Add user as member of agent group
-    if (hasTable(db, 'agent_group_members')) {
-      const existingMember = db
-        .prepare('SELECT user_id FROM agent_group_members WHERE user_id = ? AND agent_group_id = ?')
-        .get(userId, ag.id);
+    if (await hasTable(db, 'agent_group_members')) {
+      const existingMember = await db.get(
+        'SELECT user_id FROM agent_group_members WHERE user_id = ? AND agent_group_id = ?',
+        userId,
+        ag.id,
+      );
       if (!existingMember) {
-        db.prepare(
+        await db.run(
           'INSERT INTO agent_group_members (user_id, agent_group_id, added_by, added_at) VALUES (?, ?, NULL, ?)',
-        ).run(userId, ag.id, now);
+          userId,
+          ag.id,
+          now,
+        );
         log.info('register_contact: added membership', { userId, agId: ag.id });
       }
     }
 
     // Also add the owner (Scott) as member so he can see the conversation
-    if (hasTable(db, 'user_roles') && hasTable(db, 'agent_group_members')) {
-      const owners = db
-        .prepare("SELECT user_id FROM user_roles WHERE role = 'owner' AND agent_group_id IS NULL")
-        .all() as Array<{ user_id: string }>;
+    if ((await hasTable(db, 'user_roles')) && (await hasTable(db, 'agent_group_members'))) {
+      const owners = await db.all<{ user_id: string }>(
+        "SELECT user_id FROM user_roles WHERE role = 'owner' AND agent_group_id IS NULL",
+      );
       for (const owner of owners) {
-        const ownerMember = db
-          .prepare('SELECT user_id FROM agent_group_members WHERE user_id = ? AND agent_group_id = ?')
-          .get(owner.user_id, ag.id);
+        const ownerMember = await db.get(
+          'SELECT user_id FROM agent_group_members WHERE user_id = ? AND agent_group_id = ?',
+          owner.user_id,
+          ag.id,
+        );
         if (!ownerMember) {
-          db.prepare(
+          await db.run(
             'INSERT INTO agent_group_members (user_id, agent_group_id, added_by, added_at) VALUES (?, ?, NULL, ?)',
-          ).run(owner.user_id, ag.id, now);
+            owner.user_id,
+            ag.id,
+            now,
+          );
         }
       }
     }

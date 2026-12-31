@@ -19,9 +19,10 @@ export type AuthMode = 'api-key' | 'oauth';
  * interface, so containers get ECONNREFUSED even once they reach the host
  * correctly (confirmed 2026-07-26 debugging a stuck Claude-provider agent).
  *
- * Bind to that gateway IP instead — same trust boundary OneCLI's own approval
- * proxy already uses on port 10255 (see config.ts's ONECLI_GATEWAY_URL
- * comment): reachable from any container on this host's default bridge
+ * Bind to that gateway IP instead — the same trust boundary the OneCLI
+ * gateway's own approval proxy uses on port 10255 (the pre-sync config.ts
+ * ONECLI_GATEWAY_URL derivation; see the archaeology note there):
+ * reachable from any container on this host's default bridge
  * network, but not from the LAN or tailnet, since that network is host-local.
  *
  * Ask Docker directly (`docker network inspect bridge`) rather than reading

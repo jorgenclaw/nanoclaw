@@ -281,8 +281,7 @@ function createSignalAdapter(): ChannelAdapter | null {
 
   async function handleReceiveEvent(obj: JsonRpcMessage): Promise<void> {
     const params = obj.params as
-      | { account?: string; envelope?: SignalEnvelope; result?: { envelope?: SignalEnvelope } }
-      | undefined;
+      { account?: string; envelope?: SignalEnvelope; result?: { envelope?: SignalEnvelope } } | undefined;
     const envelope = params?.envelope ?? params?.result?.envelope;
     if (!envelope) return;
     lastReceiveEvent = Date.now();
@@ -338,7 +337,7 @@ function createSignalAdapter(): ChannelAdapter | null {
     // return below. Handle them here and never route them to the agent —
     // unknown polls are ignored silently inside handlePollVote.
     if (dataMsg.pollVote) {
-      handlePollVote({
+      await handlePollVote({
         vote: extractPollVote(dataMsg.pollVote),
         userId: `signal:${envelope.sourceUuid || envelope.source || envelope.sourceNumber || ''}`,
         deps: cardDeps,
@@ -400,7 +399,7 @@ function createSignalAdapter(): ChannelAdapter | null {
     // Typed-answer fallback: if a card is still pending in this chat, a short
     // reply matching an option answers it through the same dispatch a poll
     // vote takes. A non-match is ordinary chat and falls through to routing.
-    if (tryTypedAnswer({ platformId, text: textContent, userId: `signal:${senderId}`, deps: cardDeps })) {
+    if (await tryTypedAnswer({ platformId, text: textContent, userId: `signal:${senderId}`, deps: cardDeps })) {
       return;
     }
 
@@ -620,10 +619,9 @@ function createSignalAdapter(): ChannelAdapter | null {
         if (req) {
           try {
             const res = (await sendRpc('sendPollCreate', { ...req, account: SIGNAL_PHONE_NUMBER })) as
-              | { timestamp?: number }
-              | undefined;
+              { timestamp?: number } | undefined;
             if (res?.timestamp) {
-              recordPollCard(String(res.timestamp), platformId, card.questionId);
+              await recordPollCard(String(res.timestamp), platformId, card.questionId);
               log.info('Signal poll created', { platformId, questionId: card.questionId, timestamp: res.timestamp });
               return String(res.timestamp);
             }
@@ -650,7 +648,7 @@ function createSignalAdapter(): ChannelAdapter | null {
         // the card lives on as plain text. Record it so a typed reply can still
         // answer it — keyed by the last text chunk's timestamp (wall-clock if
         // the platform returned none), which keeps delivery retries idempotent.
-        recordTextCard(String(lastTextTs ?? Date.now()), platformId, card.questionId);
+        await recordTextCard(String(lastTextTs ?? Date.now()), platformId, card.questionId);
         return lastTextTs ? String(lastTextTs) : undefined;
       }
 

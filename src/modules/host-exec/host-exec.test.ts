@@ -83,7 +83,7 @@ function validPayload(extra: Record<string, unknown> = {}): Record<string, unkno
 async function runAction(content: Record<string, unknown>): Promise<void> {
   const wrapped = getDeliveryAction('run_on_host');
   expect(wrapped).toBeDefined();
-  await wrapped!(content, SESSION, undefined as never);
+  await wrapped!(content, SESSION);
 }
 
 function liveGrant(approvalId: string, payload: Record<string, unknown>): PendingApproval {
@@ -125,14 +125,14 @@ afterEach(() => {
 });
 
 describe('host.exec.run guard — decisions', () => {
-  it('a non-agent actor is denied outright', () => {
-    expect(consult(validPayload(), 'human').effect).toBe('deny');
-    expect(consult(validPayload(), 'host').effect).toBe('deny');
-    expect(consult(validPayload(), 'system').effect).toBe('deny');
+  it('a non-agent actor is denied outright', async () => {
+    expect((await consult(validPayload(), 'human')).effect).toBe('deny');
+    expect((await consult(validPayload(), 'host')).effect).toBe('deny');
+    expect((await consult(validPayload(), 'system')).effect).toBe('deny');
   });
 
-  it('an agent group not on the allowlist is denied', () => {
-    const d = consult(validPayload(), 'agent', OTHER_GROUP);
+  it('an agent group not on the allowlist is denied', async () => {
+    const d = await consult(validPayload(), 'agent', OTHER_GROUP);
     expect(d.effect).toBe('deny');
     if (d.effect === 'deny') expect(d.reason).toContain('not allowlisted');
   });
@@ -162,28 +162,28 @@ describe('host.exec.run guard — decisions', () => {
     ['rm -rf /home', 'rm -rf /home'],
     ['mkfs', 'mkfs.ext4 /dev/sdb1'],
     ['dd of=/dev/', 'dd if=/dev/zero of=/dev/sda'],
-  ])('a command matching the refused list (%s) is denied', (_name, command) => {
-    const d = consult({ commands: [command], why: 'testing' });
+  ])('a command matching the refused list (%s) is denied', async (_name, command) => {
+    const d = await consult({ commands: [command], why: 'testing' });
     expect(d.effect).toBe('deny');
     if (d.effect === 'deny') expect(d.reason).toContain('refused list');
   });
 
-  it('a normal request from the allowlisted group holds — never allows', () => {
-    const d = consult(validPayload());
+  it('a normal request from the allowlisted group holds — never allows', async () => {
+    const d = await consult(validPayload());
     expect(d.effect).toBe('hold');
   });
 
-  it('no path returns allow', () => {
+  it('no path returns allow', async () => {
     const actors: Array<'agent' | 'human' | 'host' | 'system'> = ['agent', 'human', 'host', 'system'];
     for (const a of actors) {
       for (const groupId of [ALLOWED_GROUP, OTHER_GROUP]) {
-        const d = consult(validPayload(), a, groupId);
+        const d = await consult(validPayload(), a, groupId);
         expect(d.effect).not.toBe('allow');
       }
     }
     // Even with a valid live grant on a fresh dispatch… the wrapped action
     // still holds (the grant only satisfies on an approved replay).
-    expect(consult(validPayload()).effect).toBe('hold');
+    expect((await consult(validPayload())).effect).toBe('hold');
   });
 });
 
@@ -197,7 +197,7 @@ describe('host.exec.run guard — grantCoversRequest', () => {
 
   it('one changed character → not approved (denied, nothing runs)', async () => {
     liveGrant('appr-he-changed', { ...base, commands: ['echo a', 'echo B'] });
-    const d = guard(hostExecRun, {
+    const d = await guard(hostExecRun, {
       actor: { kind: 'agent', agentGroupId: ALLOWED_GROUP },
       payload: { commands: ['echo a', 'echo b'], cwd: '/home/jorgenclaw', timeout: 60 },
       grant: liveApprovals.get('appr-he-changed'),
@@ -205,9 +205,9 @@ describe('host.exec.run guard — grantCoversRequest', () => {
     expect(d.effect).toBe('deny');
   });
 
-  it('reordered commands → not approved', () => {
+  it('reordered commands → not approved', async () => {
     const grant = liveGrant('appr-he-order', { ...base, commands: ['echo b', 'echo a'] });
-    const d = guard(hostExecRun, {
+    const d = await guard(hostExecRun, {
       actor: { kind: 'agent', agentGroupId: ALLOWED_GROUP },
       payload: { commands: ['echo a', 'echo b'], cwd: '/home/jorgenclaw', timeout: 60 },
       grant,
@@ -215,9 +215,9 @@ describe('host.exec.run guard — grantCoversRequest', () => {
     expect(d.effect).toBe('deny');
   });
 
-  it('different cwd → not approved', () => {
+  it('different cwd → not approved', async () => {
     const grant = liveGrant('appr-he-cwd', { ...base, cwd: '/tmp' });
-    const d = guard(hostExecRun, {
+    const d = await guard(hostExecRun, {
       actor: { kind: 'agent', agentGroupId: ALLOWED_GROUP },
       payload: { commands: ['echo a', 'echo b'], cwd: '/home/jorgenclaw', timeout: 60 },
       grant,
@@ -225,9 +225,9 @@ describe('host.exec.run guard — grantCoversRequest', () => {
     expect(d.effect).toBe('deny');
   });
 
-  it('different timeout → not approved', () => {
+  it('different timeout → not approved', async () => {
     const grant = liveGrant('appr-he-timeout', { ...base, timeout: 120 });
-    const d = guard(hostExecRun, {
+    const d = await guard(hostExecRun, {
       actor: { kind: 'agent', agentGroupId: ALLOWED_GROUP },
       payload: { commands: ['echo a', 'echo b'], cwd: '/home/jorgenclaw', timeout: 60 },
       grant,
@@ -241,7 +241,7 @@ describe('host.exec.run guard — grantCoversRequest', () => {
     // card). This is the guarantee that an approval executes exactly once.
     const approval = liveGrant('appr-he-dead', base);
     liveApprovals.delete('appr-he-dead');
-    const d = guard(hostExecRun, {
+    const d = await guard(hostExecRun, {
       actor: { kind: 'agent', agentGroupId: ALLOWED_GROUP },
       payload: { commands: base.commands, cwd: base.cwd, timeout: base.timeout },
       grant: approval,
@@ -266,7 +266,7 @@ describe('host.exec.run precheck', () => {
     // card, so no approval is ever requested.
     expect(() => undefined).not.toThrow();
     const wrapped = getDeliveryAction('run_on_host');
-    return wrapped!(payload as Record<string, unknown>, SESSION, undefined as never).then(() => {
+    return wrapped!(payload as Record<string, unknown>, SESSION).then(() => {
       expect(mockRequestApproval).not.toHaveBeenCalled();
       expect(mockNotifyAgent).toHaveBeenCalledTimes(1);
     });

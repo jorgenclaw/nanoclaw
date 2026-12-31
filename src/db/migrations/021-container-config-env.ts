@@ -1,4 +1,3 @@
-import type Database from 'better-sqlite3';
 import type { Migration } from './index.js';
 
 // Wires up the `env` / `blocked_hosts` fields that `ContainerConfig` (the
@@ -12,8 +11,8 @@ import type { Migration } from './index.js';
 export const migration021: Migration = {
   version: 21,
   name: 'container-config-env',
-  up(db: Database.Database) {
-    db.exec(`
+  async up(db) {
+    await db.exec(`
       ALTER TABLE container_configs ADD COLUMN env TEXT NOT NULL DEFAULT '{}';
       ALTER TABLE container_configs ADD COLUMN blocked_hosts TEXT NOT NULL DEFAULT '[]';
     `);

@@ -502,9 +502,11 @@ function createMatrixFactory(buildAdapter: () => ReturnType<typeof wrapWithDmRes
         );
         for (const room of rooms) {
           const events = [...room.getLiveTimeline().getEvents()].reverse();
-          const questionId = findPendingCard(events, botId, (id) => !!getAskQuestionRender(id));
+          const questionId = await findPendingCard(events, botId, async (id) => !!(await getAskQuestionRender(id)));
           if (!questionId) continue;
-          const option = matchAnswer(text, getAskQuestionRender(questionId)!.options);
+          const render = await getAskQuestionRender(questionId);
+          if (!render) continue; // resolved between the pending check and here
+          const option = matchAnswer(text, render.options);
           if (!option) return false; // a card is open, but this is just chat
           log.info('Matrix: question answered by text reply', { questionId, answer: option.label, senderId });
           hostConfig.onAction(questionId, option.value, senderId);

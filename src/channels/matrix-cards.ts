@@ -112,15 +112,15 @@ export interface CardEventLike {
  * is a room timeline, newest first; `isPending` says whether the question id is
  * still awaiting an answer (its database row still exists).
  */
-export function findPendingCard(
+export async function findPendingCard(
   eventsNewestFirst: CardEventLike[],
   botId: string,
-  isPending: (questionId: string) => boolean,
-): string | null {
+  isPending: (questionId: string) => boolean | Promise<boolean>,
+): Promise<string | null> {
   for (const ev of eventsNewestFirst) {
     if (ev.getSender() !== botId) continue;
     const marker = ev.getContent()?.[QUESTION_KEY] as { id?: unknown } | undefined;
-    if (typeof marker?.id === 'string' && isPending(marker.id)) return marker.id;
+    if (typeof marker?.id === 'string' && (await isPending(marker.id))) return marker.id;
   }
   return null;
 }

@@ -26,8 +26,8 @@ import type { Migration } from './index.js';
 export const moduleSignalPolls: Migration = {
   version: 4,
   name: 'signal-polls',
-  up(db) {
-    db.exec(`
+  up: async (db) => {
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS signal_poll_cards (
         poll_timestamp TEXT PRIMARY KEY,
         kind            TEXT NOT NULL,

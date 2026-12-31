@@ -23,11 +23,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 
-import type Database from 'better-sqlite3';
-
 import { registerDeliveryAction } from '../../../delivery.js';
 import { unguarded } from '../../../guard/index.js';
-import { insertMessage } from '../../../db/session-db.js';
+import { writeSessionMessage } from '../../../session-manager.js';
 import { readEnvFile } from '../../../env.js';
 import { log } from '../../../log.js';
 import type { Session } from '../../../types.js';
@@ -60,15 +58,15 @@ export interface LightningPayResult {
 /** Executes a paid invoice. Injected so tests never touch a real wallet and the handler stays pure. */
 export type LightningExecutor = (bolt11: string) => Promise<LightningPayResult>;
 
-/** Write the verdict (and any payment result) into inbound.db so the blocked tool poll resolves. */
-function writeVerdict(
-  inDb: Database.Database,
+/** Write the verdict (and any payment result) into the session's inbound mailbox so the blocked tool poll resolves. */
+async function writeVerdict(
+  session: Session,
   actionId: string,
   authorized: boolean,
   reason: string,
   payment?: LightningPayResult,
-): void {
-  insertMessage(inDb, {
+): Promise<void> {
+  await writeSessionMessage(session.agent_group_id, session.id, {
     id: `passport-resp-${actionId}`,
     kind: 'system',
     timestamp: new Date().toISOString(),
@@ -78,7 +76,7 @@ function writeVerdict(
     content: JSON.stringify({ type: 'lightning_payment', actionId, authorized, reason, payment: payment ?? null }),
     processAfter: null,
     recurrence: null,
-    trigger: 0,
+    trigger: false,
   });
 }
 
@@ -95,7 +93,6 @@ function boundHash(params: Params): Buffer | null {
 export async function handleLightningPay(
   content: Record<string, unknown>,
   session: Session,
-  inDb: Database.Database,
   service: AuthorizationService,
   executor: LightningExecutor,
 ): Promise<void> {
@@ -109,19 +106,19 @@ export async function handleLightningPay(
     const params = paramsFromWire((content.params as ParamsWire) ?? {});
     const bolt11 = typeof content.bolt11 === 'string' ? content.bolt11.trim() : '';
     if (!bolt11) {
-      writeVerdict(inDb, actionId, false, 'missing bolt11 invoice');
+      await writeVerdict(session, actionId, false, 'missing bolt11 invoice');
       return;
     }
 
     // The signed params must commit to this exact invoice (WYSIWYS — see header).
     const signedHash = boundHash(params);
     if (!signedHash) {
-      writeVerdict(inDb, actionId, false, 'params missing bolt11_sha256 binding');
+      await writeVerdict(session, actionId, false, 'params missing bolt11_sha256 binding');
       return;
     }
     const actualHash = createHash('sha256').update(bolt11, 'utf8').digest();
     if (!actualHash.equals(signedHash)) {
-      writeVerdict(inDb, actionId, false, 'bolt11 does not match the signed invoice hash — refusing to pay');
+      await writeVerdict(session, actionId, false, 'bolt11 does not match the signed invoice hash — refusing to pay');
       return;
     }
 
@@ -137,14 +134,14 @@ export async function handleLightningPay(
     });
 
     if (!result.authorized) {
-      writeVerdict(inDb, actionId, false, result.reason);
+      await writeVerdict(session, actionId, false, result.reason);
       log.info('lightning_pay denied', { sessionId: session.id, actionId, reason: result.reason });
       return;
     }
 
     // Verified APPROVE — the HOST executes the payment with the host-held credential.
     const payment = await executor(bolt11);
-    writeVerdict(inDb, actionId, true, result.reason, payment);
+    await writeVerdict(session, actionId, true, result.reason, payment);
     log.info('lightning_pay handled', {
       sessionId: session.id,
       actionId,
@@ -153,7 +150,7 @@ export async function handleLightningPay(
       amountSats: payment.amountSats,
     });
   } catch (err) {
-    writeVerdict(inDb, actionId, false, 'host exception → fail-closed');
+    await writeVerdict(session, actionId, false, 'host exception → fail-closed');
     log.error('lightning_pay errored', { sessionId: session.id, actionId, err });
   }
 }
@@ -214,7 +211,7 @@ export function nwcPayExecutor(): LightningExecutor {
 
 registerDeliveryAction(
   LIGHTNING_PAY_ACTION,
-  (content, session, inDb) => handleLightningPay(content, session, inDb, getAuthorizationService(), nwcPayExecutor()),
+  (content, session) => handleLightningPay(content, session, getAuthorizationService(), nwcPayExecutor()),
   unguarded(
     'gated by the Passport signed-authorization handshake (host executes the payment itself only ' +
       'after a verified APPROVE, WYSIWYS-bound to the invoice hash) — see ' +

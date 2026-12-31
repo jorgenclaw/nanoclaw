@@ -28,10 +28,13 @@ export function mcpServersToOpenCodeConfig(
   const out: Record<string, OpenCodeMcpEntry> = {};
   if (!servers) return out;
   for (const [name, cfg] of Object.entries(servers)) {
+    // Stdio-only: the http variant of McpServerConfig has no command/args/env
+    // to map, and the OpenCode 'local' entry type expects a command array.
+    if (cfg.type === 'http') continue;
     out[name] = {
       type: 'local',
-      command: [cfg.command, ...cfg.args],
-      ...(Object.keys(cfg.env).length > 0 ? { environment: cfg.env } : {}),
+      command: [cfg.command, ...(cfg.args ?? [])],
+      ...(cfg.env && Object.keys(cfg.env).length > 0 ? { environment: cfg.env } : {}),
       enabled: true,
     };
   }

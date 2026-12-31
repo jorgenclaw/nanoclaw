@@ -13,11 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import type Database from 'better-sqlite3';
-
 import { registerDeliveryAction } from '../../../delivery.js';
 import { unguarded } from '../../../guard/index.js';
-import { insertMessage } from '../../../db/session-db.js';
+import { writeSessionMessage } from '../../../session-manager.js';
 import { log } from '../../../log.js';
 import type { Session } from '../../../types.js';
 import type { AuthorizationService } from './authorization-service.js';
@@ -42,14 +40,15 @@ export interface NostrPostResult {
 
 export type NostrPostExecutor = (subclaw: string, body: string) => Promise<NostrPostResult>;
 
-function writeVerdict(
-  inDb: Database.Database,
+/** Write the verdict (and any post result) into the session's inbound mailbox so the blocked tool poll resolves. */
+async function writeVerdict(
+  session: Session,
   actionId: string,
   authorized: boolean,
   reason: string,
   post?: NostrPostResult,
-): void {
-  insertMessage(inDb, {
+): Promise<void> {
+  await writeSessionMessage(session.agent_group_id, session.id, {
     id: `passport-resp-${actionId}`,
     kind: 'system',
     timestamp: new Date().toISOString(),
@@ -65,7 +64,7 @@ function writeVerdict(
     }),
     processAfter: null,
     recurrence: null,
-    trigger: 0,
+    trigger: false,
   });
 }
 
@@ -76,7 +75,6 @@ function writeVerdict(
 export async function handleNostrPost(
   content: Record<string, unknown>,
   session: Session,
-  inDb: Database.Database,
   service: AuthorizationService,
   executor: NostrPostExecutor,
 ): Promise<void> {
@@ -92,7 +90,7 @@ export async function handleNostrPost(
     const body = params.body?.t === 'str' ? params.body.v : '';
 
     if (!subclaw || !body) {
-      writeVerdict(inDb, actionId, false, 'missing subclaw or body');
+      await writeVerdict(session, actionId, false, 'missing subclaw or body');
       return;
     }
 
@@ -106,16 +104,16 @@ export async function handleNostrPost(
     });
 
     if (!result.authorized) {
-      writeVerdict(inDb, actionId, false, result.reason);
+      await writeVerdict(session, actionId, false, result.reason);
       log.info('nostr_post denied', { sessionId: session.id, actionId, reason: result.reason });
       return;
     }
 
     const post = await executor(subclaw, body);
-    writeVerdict(inDb, actionId, true, result.reason, post);
+    await writeVerdict(session, actionId, true, result.reason, post);
     log.info('nostr_post handled', { sessionId: session.id, actionId, ok: post.ok });
   } catch (e) {
-    writeVerdict(inDb, actionId, false, 'host exception → fail-closed');
+    await writeVerdict(session, actionId, false, 'host exception → fail-closed');
     log.error('nostr_post errored', { sessionId: session.id, actionId, err: e });
   }
 }
@@ -147,7 +145,7 @@ export function clawstrPostExecutor(): NostrPostExecutor {
 
 registerDeliveryAction(
   NOSTR_POST_ACTION,
-  (content, session, inDb) => handleNostrPost(content, session, inDb, getAuthorizationService(), clawstrPostExecutor()),
+  (content, session) => handleNostrPost(content, session, getAuthorizationService(), clawstrPostExecutor()),
   unguarded(
     'gated by the Passport signed-authorization handshake (host executes the post itself only ' +
       'after a verified APPROVE) — see .nanoclaw-migrations/07-passport-approval-gates.md',

@@ -60,15 +60,15 @@ const fakeAdapter: ChannelDeliveryAdapter = {
 
 let session: Session;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
   if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true, force: true });
   fs.mkdirSync(TEST_DIR, { recursive: true });
-  const db = initTestDb();
-  runMigrations(db);
+  const db = await initTestDb();
+  await runMigrations(db);
   cards = [];
 
-  createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
+  await createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
   session = {
     id: 'sess-1',
     agent_group_id: 'ag-1',
@@ -80,11 +80,17 @@ beforeEach(() => {
     last_active: now(),
     created_at: now(),
   };
-  createSession(session);
+  await createSession(session);
 
-  upsertUser({ id: 'slack:owner-1', kind: 'slack', display_name: 'Owner', created_at: now() });
-  grantRole({ user_id: 'slack:owner-1', role: 'owner', agent_group_id: null, granted_by: null, granted_at: now() });
-  createMessagingGroup({
+  await upsertUser({ id: 'slack:owner-1', kind: 'slack', display_name: 'Owner', created_at: now() });
+  await grantRole({
+    user_id: 'slack:owner-1',
+    role: 'owner',
+    agent_group_id: null,
+    granted_by: null,
+    granted_at: now(),
+  });
+  await createMessagingGroup({
     id: 'mg-dm-1',
     channel_type: 'slack',
     platform_id: 'D-owner-1',
@@ -93,13 +99,18 @@ beforeEach(() => {
     unknown_sender_policy: 'strict',
     created_at: now(),
   });
-  upsertUserDm({ user_id: 'slack:owner-1', channel_type: 'slack', messaging_group_id: 'mg-dm-1', resolved_at: now() });
+  await upsertUserDm({
+    user_id: 'slack:owner-1',
+    channel_type: 'slack',
+    messaging_group_id: 'mg-dm-1',
+    resolved_at: now(),
+  });
 
   setDeliveryAdapter(fakeAdapter);
 });
 
-afterEach(() => {
-  closeDb();
+afterEach(async () => {
+  await closeDb();
   if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true, force: true });
 });
 
@@ -115,7 +126,7 @@ describe('X approval holds', () => {
   it('sends one card and tells the agent it is waiting', async () => {
     await requestXDeleteTweetHold(DELETE, session);
 
-    expect(getPendingApprovalsByAction('x_delete_tweet')).toHaveLength(1);
+    expect(await getPendingApprovalsByAction('x_delete_tweet')).toHaveLength(1);
     expect(cards).toHaveLength(1);
     expect(notes().at(-1)).toContain('sent to the owner for approval');
   });
@@ -125,7 +136,7 @@ describe('X approval holds', () => {
     await requestXDeleteTweetHold(DELETE, session);
     await requestXDeleteTweetHold(DELETE, session);
 
-    expect(getPendingApprovalsByAction('x_delete_tweet')).toHaveLength(1);
+    expect(await getPendingApprovalsByAction('x_delete_tweet')).toHaveLength(1);
     expect(cards).toHaveLength(1);
     expect(notes().at(-1)).toContain('already waiting');
   });
@@ -135,20 +146,20 @@ describe('X approval holds', () => {
     await requestXDeleteTweetHold({ ...DELETE, tweetUrl: 'https://x.com/me/status/2' }, session);
     await requestXUnfollowHold({ handle: 'someone' }, session);
 
-    expect(getPendingApprovalsByAction('x_delete_tweet')).toHaveLength(2);
-    expect(getPendingApprovalsByAction('x_unfollow')).toHaveLength(1);
+    expect(await getPendingApprovalsByAction('x_delete_tweet')).toHaveLength(2);
+    expect(await getPendingApprovalsByAction('x_unfollow')).toHaveLength(1);
     expect(cards).toHaveLength(3);
   });
 
   it('does not claim a card was sent when there is no approver', async () => {
-    closeDb();
-    runMigrations(initTestDb());
-    createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
-    createSession(session);
+    await closeDb();
+    await runMigrations(await initTestDb());
+    await createAgentGroup({ id: 'ag-1', name: 'Agent', folder: 'agent', agent_provider: null, created_at: now() });
+    await createSession(session);
 
     await requestXUnfollowHold({ handle: 'someone' }, session);
 
-    expect(getPendingApprovalsByAction('x_unfollow')).toHaveLength(0);
+    expect(await getPendingApprovalsByAction('x_unfollow')).toHaveLength(0);
     expect(notes().some((t) => t.includes('sent to the owner'))).toBe(false);
     expect(notes().at(-1)).toContain('failed');
   });

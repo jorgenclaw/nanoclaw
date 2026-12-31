@@ -31,14 +31,14 @@ async function holdOnce(
   title: string,
   question: (agentName: string) => string,
 ): Promise<void> {
-  const agentGroup = getAgentGroup(session.agent_group_id);
+  const agentGroup = await getAgentGroup(session.agent_group_id);
   if (!agentGroup) return;
   const wanted = JSON.stringify(payload);
-  const findOpen = () =>
-    getPendingApprovalsByAction(action).find((row) => row.session_id === session.id && row.payload === wanted);
-  const open = findOpen();
+  const findOpen = async () =>
+    (await getPendingApprovalsByAction(action)).find((row) => row.session_id === session.id && row.payload === wanted);
+  const open = await findOpen();
   if (open) {
-    notifyAgent(
+    await notifyAgent(
       session,
       `${action}: this exact request is already waiting for the owner's approval (${open.approval_id}). ` +
         `Don't send it again — the result will arrive once they answer.`,
@@ -55,8 +55,8 @@ async function holdOnce(
   });
   // requestApproval reports its own failures to the agent; only confirm
   // when the card actually exists.
-  if (findOpen()) {
-    notifyAgent(
+  if (await findOpen()) {
+    await notifyAgent(
       session,
       `${action}: sent to the owner for approval. The result will arrive once they answer — don't resend.`,
     );
